@@ -1,4 +1,6 @@
 local BulbGui = {}
+BulbGui.__bulb = true
+
 local TweenService = game:GetService("TweenService")
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -7,7 +9,21 @@ local TextService = game:GetService("TextService")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local Stats = game:GetService("Stats")
-local TVersion = 6.0
+local TVersion = 6.6
+
+local GUI_VERSION = 6
+local FUNC_VERSION = {}
+for _, fname in ipairs({
+	"CreateTab", "CreateSection", "CreateButton", "CreateToggle", "CreateSlider", "CreateDropdown",
+	"CreateInput", "CreateKeybind", "CreateParagraph", "CreateLabel", "CreateText",
+	"CreateSettingsSection", "CreateSettingsToggle", "CreateSettingsSlider", "CreateSettingsDropdown",
+	"CreateSettingsButton", "CreateSettingsParagraph", "CreateSettingsInput", "CreateSettingsKeybind",
+	"Notify", "ConfirmationAction", "DeleteTab", "GetTab", "GetTabs", "SelectTab", "EndSection",
+	"SetTheme", "Show", "Hide", "ToggleUI", "IsVisible", "GetStats", "Destroy", "GetFlag", "SetFlag",
+	"SetLanguage", "GetLanguage",
+}) do
+	FUNC_VERSION[fname] = 6
+end
 
 local THEMES = {
 	{Name = "Obsidian Cyber", bg950 = "#050810", bg900 = "#0A0F1C", bg850 = "#0F1629", bg800 = "#141D35", border = "#1E293B", acc = "#06B6D4", acc2 = "#6366F1"},
@@ -38,6 +54,7 @@ local T = {
 	dim = Color3.fromHex("94A3B8"),
 	dim2 = Color3.fromHex("64748B"),
 	ok = Color3.fromHex("34D399"),
+	warn = Color3.fromHex("FBBF24"),
 	red = Color3.fromHex("F43F5E"),
 	redDark = Color3.fromHex("BE123C"),
 }
@@ -68,13 +85,50 @@ local function bind(inst, prop, src)
 end
 
 local P = 12
-local SB_W, SB_RAIL = 176, 56
-local TOP_H = 56
-local NAV_Y = TOP_H + 10
-local SET_H = 58
+local SB_W, SB_RAIL = 118, 40
+local TOP_H = 52
+local NAV_Y = TOP_H + 8
+local SET_H = 44
 
 local F_B, F_M, F_R, F_C = Enum.Font.GothamBold, Enum.Font.GothamMedium, Enum.Font.Gotham, Enum.Font.Code
 local LEFT = Enum.TextXAlignment.Left
+
+local function noop() end
+
+local Null = setmetatable({}, {
+	__index = function() return function() return nil end end,
+	__call = function() return nil end,
+})
+
+local function safe(f, ...)
+	if type(f) == "function" then
+		local ok, err = pcall(f, ...)
+		if not ok then warn("[BulbGui] callback error:", err) end
+	end
+end
+
+local function toStr(v, d)
+	if v == nil then return d end
+	return tostring(v)
+end
+
+local function toNum(v, d)
+	return tonumber(v) or d
+end
+
+local function toBool(v, d)
+	if v == nil then return d end
+	if type(v) == "string" then
+		local l = string.lower(v)
+		return l == "true" or l == "on" or l == "1" or l == "yes"
+	end
+	return v and true or false
+end
+
+local function toFn(v)
+	if type(v) == "function" then return v end
+	return noop
+end
 
 local function smoothTween(obj, props, duration)
 	local info = TweenInfo.new(duration or 0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
@@ -87,9 +141,10 @@ local function applyPalette(def, animate)
 		local b = bindings[i]
 		if b[1] and b[1]:IsDescendantOf(game) then
 			if animate then
-				smoothTween(b[1], {[b[2]] = b[3]()}, 0.3)
+				local ok = pcall(function() smoothTween(b[1], {[b[2]] = b[3]()}, 0.3) end)
+				if not ok then pcall(function() b[1][b[2]] = b[3]() end) end
 			else
-				b[1][b[2]] = b[3]()
+				pcall(function() b[1][b[2]] = b[3]() end)
 			end
 		else
 			table.remove(bindings, i)
@@ -134,7 +189,643 @@ local function fmt(v)
 end
 
 local function measure(str, size, font)
-	return TextService:GetTextSize(tostring(str), size, font, Vector2.new(1000, 40)).X
+	local ok, res = pcall(function()
+		return TextService:GetTextSize(tostring(str), size, font, Vector2.new(1000, 40)).X
+	end)
+	if ok then return res end
+	return #tostring(str) * size * 0.55
+end
+
+local function wrapH(text, size, font, w)
+	local ok, res = pcall(function()
+		return TextService:GetTextSize(tostring(text), size, font, Vector2.new(math.max(w, 10), 10000)).Y
+	end)
+	if ok then return res end
+	return size + 2
+end
+
+local DEFAULT_LANG = "Default (Script)"
+local LANG_CODES = {[DEFAULT_LANG] = "", English = "en", Indonesian = "id"}
+local LANG_LIST = {DEFAULT_LANG, "English", "Indonesian"}
+local LANG_ALIASES = {
+	default = DEFAULT_LANG,
+	script = DEFAULT_LANG,
+	original = DEFAULT_LANG,
+	["default (script)"] = DEFAULT_LANG,
+	english = "English",
+	en = "English",
+	inggris = "English",
+	indonesian = "Indonesian",
+	indonesia = "Indonesian",
+	id = "Indonesian",
+	["bahasa indonesia"] = "Indonesian",
+}
+
+local function normalizeLang(l)
+	if type(l) ~= "string" then return DEFAULT_LANG end
+	if LANG_CODES[l] ~= nil then return l end
+	return LANG_ALIASES[string.lower(l)] or DEFAULT_LANG
+end
+
+local currentLang = DEFAULT_LANG
+
+local function isDefaultLang(l)
+	return LANG_CODES[l] == nil or LANG_CODES[l] == ""
+end
+
+local BATCH_ITEMS = 4
+local BATCH_BYTES = 450
+local CHUNK_BYTES = 450
+local MAX_TEXT = 2500
+local CACHE_LIMIT = 2000
+
+local PRESET = {
+	id = {
+		["Settings"] = "Pengaturan",
+		["Manage theme, shortcuts and interface preferences."] = "Kelola tema, pintasan, dan preferensi antarmuka.",
+		["Language"] = "Bahasa",
+		["Select the interface language"] = "Pilih bahasa antarmuka",
+		["Theme"] = "Tema",
+		["Switch the interface color skin"] = "Ganti skin warna antarmuka",
+		["UI Toggle Key"] = "Tombol Buka/Tutup UI",
+		["Show or hide the window"] = "Tampilkan atau sembunyikan jendela",
+		["Information"] = "Informasi",
+		["Load Script"] = "Memuat Skrip",
+		["Notification"] = "Notifikasi",
+		["This is a notification"] = "Ini adalah notifikasi",
+		["Tab Deleted"] = "Tab Dihapus",
+		["Main"] = "Utama",
+		["Tab"] = "Tab",
+		["Button"] = "Tombol",
+		["Toggle"] = "Sakelar",
+		["Slider"] = "Penggeser",
+		["Dropdown"] = "Dropdown",
+		["Input"] = "Input",
+		["Keybind"] = "Tombol Pintas",
+		["Section"] = "Bagian",
+		["Paragraph"] = "Paragraf",
+		["Confirmation"] = "Konfirmasi",
+		["Are you sure?"] = "Apakah Anda yakin?",
+		["Yes"] = "Ya",
+		["No"] = "Tidak",
+		["Delete"] = "Hapus",
+		["Cancel"] = "Batal",
+		["Delete Tab"] = "Hapus Tab",
+		["Delete Button"] = "Hapus Tombol",
+	},
+}
+
+local KNOWN_EN, KNOWN_ID = {}, {}
+for en, id in pairs(PRESET.id) do
+	KNOWN_EN[en] = true
+	KNOWN_ID[id] = true
+end
+
+local transCache = {}
+local transDirty = false
+local translatables = {}
+local transQueue = {}
+local transWorking = false
+local transBackoff = 0
+local transEmail = nil
+local transSource = "Autodetect"
+
+local function httpFetch(url)
+	local req = (typeof(syn) == "table" and syn.request) or http_request or request
+	if type(req) == "function" then
+		local ok, res = pcall(req, {Url = url, Method = "GET"})
+		if ok and type(res) == "table" and type(res.Body) == "string" and res.Body ~= "" then
+			return res.Body
+		end
+	end
+	local ok, body = pcall(function() return game:HttpGet(url) end)
+	if ok and type(body) == "string" and body ~= "" then return body end
+	ok, body = pcall(function() return HttpService:GetAsync(url) end)
+	if ok and type(body) == "string" and body ~= "" then return body end
+	return nil
+end
+
+local function decodeEntities(s)
+	s = s:gsub("&#(%d+);", function(n)
+		local ok, ch = pcall(utf8.char, tonumber(n))
+		return ok and ch or ""
+	end)
+	s = s:gsub("&quot;", '"')
+	s = s:gsub("&lt;", "<")
+	s = s:gsub("&gt;", ">")
+	s = s:gsub("&amp;", "&")
+	return s
+end
+
+local function lookupTrans(code, text)
+	if code == "en" and KNOWN_EN[text] then return text end
+	if code == "id" then
+		if KNOWN_ID[text] then return text end
+		local p = PRESET.id[text]
+		if p then return p end
+	end
+	return transCache[code .. "|" .. text]
+end
+
+local function needsTranslate(text)
+	return type(text) == "string" and #text > 0 and #text <= MAX_TEXT and string.find(text, "%a") ~= nil
+end
+
+local function requestMM(q, code)
+	if transSource == code then return q, false end
+	local url = "https://api.mymemory.translated.net/get?q=" .. HttpService:UrlEncode(q)
+		.. "&langpair=" .. HttpService:UrlEncode(transSource) .. "%7C" .. code
+	if transEmail then url = url .. "&de=" .. HttpService:UrlEncode(transEmail) end
+	local body = httpFetch(url)
+	if not body then return nil, false end
+	local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+	if not ok or type(data) ~= "table" then return nil, false end
+	local status = tonumber(data.responseStatus)
+	local t = type(data.responseData) == "table" and data.responseData.translatedText or nil
+	if type(t) == "string" and string.find(string.upper(t), "DISTINCT LANGUAGES", 1, true) then
+		return q, false
+	end
+	if status == 429 or (type(t) == "string" and string.find(t, "MYMEMORY WARNING", 1, true)) then
+		return nil, true
+	end
+	if type(t) == "string" and t ~= "" and (status == nil or status == 200) then
+		return decodeEntities(t), false
+	end
+	return nil, false
+end
+
+local function splitLines(s, n)
+	local out = {}
+	for line in (s .. "\n"):gmatch("(.-)\n") do
+		line = (line:gsub("^%s+", ""))
+		line = (line:gsub("%s+$", ""))
+		out[#out + 1] = line
+	end
+	if #out ~= n then return nil end
+	for _, l in ipairs(out) do
+		if l == "" then return nil end
+	end
+	return out
+end
+
+local function chunkText(s, limit)
+	local pieces = {}
+	for line in (s .. "\n"):gmatch("(.-)\n") do
+		if #line <= limit then
+			pieces[#pieces + 1] = {line, "\n"}
+		else
+			local buf = ""
+			for sent in line:gmatch("[^%.%!%?]+[%.%!%?]*%s*") do
+				while #sent > limit do
+					if buf ~= "" then
+						pieces[#pieces + 1] = {buf, ""}
+						buf = ""
+					end
+					local cut = limit
+					local sp = sent:sub(1, limit):match("^.*()%s")
+					if sp and sp > 1 then cut = sp end
+					while cut > 1 and sent:byte(cut + 1) and sent:byte(cut + 1) >= 128 and sent:byte(cut + 1) < 192 do
+						cut -= 1
+					end
+					pieces[#pieces + 1] = {sent:sub(1, cut), ""}
+					sent = sent:sub(cut + 1)
+				end
+				if #buf + #sent > limit and buf ~= "" then
+					pieces[#pieces + 1] = {buf, ""}
+					buf = ""
+				end
+				buf = buf .. sent
+			end
+			if buf ~= "" then
+				pieces[#pieces + 1] = {buf, "\n"}
+			elseif #pieces > 0 then
+				pieces[#pieces][2] = "\n"
+			end
+		end
+	end
+	return pieces
+end
+
+local function translateOne(text, code)
+	if #text <= CHUNK_BYTES then return requestMM(text, code) end
+	local pieces = chunkText(text, CHUNK_BYTES)
+	local out = {}
+	for _, p in ipairs(pieces) do
+		local r = p[1]
+		if p[1]:find("%S") and needsTranslate(p[1]) then
+			local quota
+			r, quota = requestMM(p[1], code)
+			if quota then return nil, true end
+			if not r then return nil, false end
+			task.wait(0.3)
+		end
+		out[#out + 1] = r .. p[2]
+	end
+	return (table.concat(out):gsub("\n$", "")), false
+end
+
+local function translateBatch(texts, code)
+	if #texts > 1 then
+		local res, quota = requestMM(table.concat(texts, "\n"), code)
+		if quota then return nil, true end
+		if res then
+			local parts = splitLines(res, #texts)
+			if parts then return parts, false end
+		end
+		task.wait(0.3)
+	end
+	local results = {}
+	for i, t in ipairs(texts) do
+		local r, quota = translateOne(t, code)
+		if quota then return results, true end
+		results[i] = r
+		if i < #texts then task.wait(0.3) end
+	end
+	return results, false
+end
+
+local function saveTransCache()
+	if not transDirty then return end
+	transDirty = false
+	local n = 0
+	for _ in pairs(transCache) do n += 1 end
+	if n > CACHE_LIMIT then transCache = {} end
+	if BulbGui._savedFlags then
+		BulbGui._savedFlags["_TransCache"] = transCache
+		if BulbGui._saveConfig then pcall(function() BulbGui:_saveConfig() end) end
+	end
+end
+
+local function isShown(inst)
+	local p = inst
+	while p and p:IsA("GuiObject") do
+		if not p.Visible then return false end
+		p = p.Parent
+	end
+	return true
+end
+
+local function clearQueue()
+	for _, e in ipairs(transQueue) do e.queued = nil end
+	table.clear(transQueue)
+end
+
+local function pumpTranslations()
+	if transWorking then return end
+	transWorking = true
+	task.spawn(function()
+		task.wait(0.35)
+		pcall(function()
+			table.sort(transQueue, function(a, b)
+				local sa = (a.inst and a.inst.Parent and isShown(a.inst)) and 0 or 1
+				local sb = (b.inst and b.inst.Parent and isShown(b.inst)) and 0 or 1
+				return sa < sb
+			end)
+		end)
+		while #transQueue > 0 do
+			local lang = currentLang
+			local code = LANG_CODES[lang]
+			if not code or code == "" then
+				clearQueue()
+				break
+			end
+			local texts, map, bytes, lastMulti = {}, {}, 0, false
+			while #transQueue > 0 and #texts < BATCH_ITEMS do
+				local e = transQueue[1]
+				if not e.inst or not e.inst.Parent then
+					table.remove(transQueue, 1)
+					e.queued = nil
+				else
+					local o = e.orig
+					local hit = lookupTrans(code, o)
+					if hit then
+						table.remove(transQueue, 1)
+						e.queued = nil
+						pcall(function() e.inst[e.prop] = hit end)
+					elseif map[o] then
+						table.remove(transQueue, 1)
+						table.insert(map[o], e)
+					else
+						local multi = string.find(o, "\n", 1, true) ~= nil or #o > BATCH_BYTES
+						if #texts > 0 and (multi or lastMulti or bytes + #o + 1 > BATCH_BYTES) then break end
+						table.remove(transQueue, 1)
+						texts[#texts + 1] = o
+						map[o] = {e}
+						bytes += #o + 1
+						lastMulti = multi
+					end
+				end
+			end
+			if #texts > 0 then
+				local results, quota = translateBatch(texts, code)
+				for i, o in ipairs(texts) do
+					local r = results and results[i]
+					if r then
+						transCache[code .. "|" .. o] = r
+						transDirty = true
+					end
+					for _, e in ipairs(map[o]) do
+						e.queued = nil
+						if r and currentLang == lang and e.inst and e.inst.Parent then
+							pcall(function() e.inst[e.prop] = r end)
+						end
+					end
+				end
+				if quota then
+					transBackoff = tick() + 60
+					clearQueue()
+					break
+				end
+				task.wait(0.3)
+			end
+		end
+		transWorking = false
+		saveTransCache()
+		if #transQueue > 0 then pumpTranslations() end
+	end)
+end
+
+local function applyEntry(e)
+	local inst = e.inst
+	if not inst or not inst.Parent then return end
+	if isDefaultLang(currentLang) then
+		inst[e.prop] = e.orig
+		return
+	end
+	local code = LANG_CODES[currentLang]
+	local hit = lookupTrans(code, e.orig)
+	if hit then
+		inst[e.prop] = hit
+		return
+	end
+	inst[e.prop] = e.orig
+	if not needsTranslate(e.orig) then return end
+	if tick() < transBackoff then return end
+	if e.queued then return end
+	e.queued = true
+	table.insert(transQueue, e)
+	pumpTranslations()
+end
+
+local function trk(inst, prop, text)
+	local e = {inst = inst, prop = prop, orig = tostring(text)}
+	translatables[#translatables + 1] = e
+	if not isDefaultLang(currentLang) then applyEntry(e) end
+	return e
+end
+
+local function tl(text)
+	if isDefaultLang(currentLang) then return text end
+	local hit = lookupTrans(LANG_CODES[currentLang], text)
+	return hit or text
+end
+
+local CANON = {
+	"Name", "Description", "Callback", "Hold", "HoldDuration", "CurrentValue", "Flag", "Interact", "Icon",
+	"Parent", "Range", "Min", "Max", "Increment", "Suffix", "Options", "CurrentOption", "MultipleOptions",
+	"CurrentKeybind", "PlaceholderText", "HoldToInteract", "RemoveTextAfterFocusLost", "Expanded", "Collapsed",
+	"Title", "Content", "Copyable", "DeleteMode", "DeleteTitle", "DeleteMessage", "OnDelete", "ConfirmText",
+	"CancelText", "Message", "OnConfirm", "OnCancel", "Duration", "Image", "ListLayer", "Version", "NoTranslate",
+}
+
+local ALIAS_BASE = {
+	title = "Name", tittle = "Name", text = "Name", label = "Name", caption = "Name", header = "Name",
+	desc = "Description", subtext = "Description", tooltip = "Description",
+	onclick = "Callback", click = "Callback", onpress = "Callback", press = "Callback", func = "Callback",
+	fn = "Callback", action = "Callback", onchange = "Callback", changed = "Callback", onselect = "Callback",
+	["function"] = "Callback", run = "Callback", execute = "Callback", handler = "Callback",
+	onhold = "Hold", longpress = "Hold", onlongpress = "Hold",
+	default = "CurrentValue", value = "CurrentValue", state = "CurrentValue", enabled = "CurrentValue",
+	current = "CurrentValue", initial = "CurrentValue", toggled = "CurrentValue",
+	id = "Flag", saveid = "Flag",
+	buttontext = "Interact", btntext = "Interact",
+	step = "Increment", unit = "Suffix",
+	items = "Options", list = "Options", values = "Options",
+	selected = "CurrentOption", defaultoption = "CurrentOption",
+	multi = "MultipleOptions", multiple = "MultipleOptions",
+	keybind = "CurrentKeybind", key = "CurrentKeybind", bind = "CurrentKeybind", keycode = "CurrentKeybind",
+	defaultkey = "CurrentKeybind",
+	placeholder = "PlaceholderText",
+	ver = "Version", requiredversion = "Version", minversion = "Version", guiversion = "Version",
+}
+
+local function buildMap(extra)
+	local m = {}
+	for _, c in ipairs(CANON) do m[string.lower(c)] = c end
+	for k, v in pairs(ALIAS_BASE) do m[k] = v end
+	if extra then
+		for k, v in pairs(extra) do m[k] = v end
+	end
+	return m
+end
+
+local MAPS = {
+	default = buildMap(),
+	paragraph = buildMap({
+		title = "Title", name = "Title", tittle = "Title", header = "Title", label = "Title", caption = "Title",
+		content = "Content", text = "Content", body = "Content", message = "Content",
+		description = "Content", desc = "Content",
+	}),
+	notify = buildMap({
+		title = "Title", name = "Title", tittle = "Title", header = "Title",
+		content = "Content", text = "Content", message = "Content", body = "Content",
+		description = "Content", desc = "Content",
+		time = "Duration", length = "Duration", icon = "Image",
+	}),
+	confirm = buildMap({
+		title = "Title", name = "Title", tittle = "Title", header = "Title",
+		message = "Message", content = "Message", text = "Message", description = "Message", desc = "Message",
+		onyes = "OnConfirm", yes = "OnConfirm", callback = "OnConfirm", onclick = "OnConfirm",
+		onno = "OnCancel", no = "OnCancel",
+		yestext = "ConfirmText", notext = "CancelText",
+	}),
+}
+
+local STR_SLOTS = {
+	default = {"Name", "Description"},
+	paragraph = {"Title", "Content"},
+	notify = {"Title", "Content"},
+	confirm = {"Title", "Message"},
+}
+
+local FN_SLOTS = {
+	default = {"Callback", "Hold"},
+	confirm = {"OnConfirm", "OnCancel"},
+}
+
+local function normalize(kind, ...)
+	local n = select("#", ...)
+	local args = {...}
+	local map = MAPS[kind] or MAPS.default
+	local strSlots = STR_SLOTS[kind] or STR_SLOTS.default
+	local fnSlots = FN_SLOTS[kind] or FN_SLOTS.default
+	local cfg = {}
+
+	local function merge(t)
+		local rest = {}
+		for k, v in pairs(t) do
+			if type(k) == "string" then
+				if map[string.lower(k)] == k then
+					cfg[k] = v
+				else
+					rest[#rest + 1] = {k, v}
+				end
+			end
+		end
+		for _, kv in ipairs(rest) do
+			local k, v = kv[1], kv[2]
+			local canon = map[string.lower(k)] or k
+			if cfg[canon] == nil then cfg[canon] = v end
+		end
+	end
+
+	local si, fi, nums = 0, 0, {}
+	for i = 1, n do
+		local v = args[i]
+		local t = type(v)
+		if t == "table" then
+			local isDict = (i == 1 and next(v) == nil)
+			if not isDict then
+				for k in pairs(v) do
+					if type(k) == "string" then isDict = true break end
+				end
+			end
+			if isDict then
+				merge(v)
+			elseif kind == "dropdown" then
+				cfg.Options = cfg.Options or v
+			elseif kind == "slider" then
+				cfg.Range = cfg.Range or v
+			end
+		elseif t == "string" then
+			si += 1
+			local slot = strSlots[si]
+			if slot and cfg[slot] == nil then cfg[slot] = v end
+		elseif t == "function" then
+			fi += 1
+			local slot = fnSlots[fi]
+			if slot and cfg[slot] == nil then cfg[slot] = v end
+		elseif t == "number" then
+			if kind == "slider" then
+				nums[#nums + 1] = v
+			elseif kind == "notify" then
+				cfg.Duration = cfg.Duration or v
+			elseif kind == "tab" and si >= 1 then
+				cfg.Icon = cfg.Icon or v
+			elseif i == 1 then
+				si += 1
+				if cfg[strSlots[1]] == nil then cfg[strSlots[1]] = tostring(v) end
+			end
+		elseif t == "boolean" then
+			if kind == "toggle" then
+				if cfg.CurrentValue == nil then cfg.CurrentValue = v end
+			elseif kind == "section" or kind == "tab" then
+				if cfg.Expanded == nil then cfg.Expanded = v end
+			end
+		elseif typeof(v) == "EnumItem" then
+			if cfg.CurrentKeybind == nil then cfg.CurrentKeybind = v end
+		end
+	end
+	if kind == "slider" and #nums > 0 then
+		if #nums == 1 then
+			cfg.CurrentValue = cfg.CurrentValue or nums[1]
+		else
+			cfg.Range = cfg.Range or {nums[1], nums[2]}
+			cfg.CurrentValue = cfg.CurrentValue or nums[3]
+		end
+	end
+	return cfg
+end
+
+function BulbGui:_allowVersion(name, required)
+	if self._gate == false then return true end
+	local need = toNum(required, nil)
+	if need == nil then return true end
+	need = math.max(0, math.floor(need))
+	local gui = self._version or GUI_VERSION
+	if gui == 0 then return true end
+	local message
+	if need == 0 then
+		message = name .. " is a beta function (version 0) and can only run when the GUI version is 0. The current GUI version is " .. gui .. "."
+	elseif need > gui then
+		message = name .. " requires GUI version " .. need .. ", but the current GUI version is " .. gui .. ". This function cannot be executed."
+	else
+		return true
+	end
+	warn("[BulbGui] " .. message)
+	local prev = self._gate
+	self._gate = false
+	pcall(function()
+		self:ConfirmationAction({
+			Title = need == 0 and "Beta Function" or "Version Not Supported",
+			Message = message,
+			ConfirmText = "OK",
+			Single = true,
+		})
+	end)
+	self._gate = prev
+	return false
+end
+
+local function method(name, impl, kind, fb)
+	return function(a, ...)
+		local self, args
+		if type(a) == "table" and a.__bulb == true then
+			self = a
+			args = table.pack(...)
+		else
+			self = BulbGui._lastTab or BulbGui
+			args = table.pack(a, ...)
+		end
+		local ok, r1, r2, r3, r4 = pcall(function()
+			local fv = FUNC_VERSION[name]
+			if fv and not BulbGui:_allowVersion(name, fv) then
+				if fb then return fb[1] end
+				return Null, Null, Null, Null
+			end
+			if kind then
+				local cfg = normalize(kind, table.unpack(args, 1, args.n))
+				if cfg.Version ~= nil and not BulbGui:_allowVersion(name, cfg.Version) then
+					if fb then return fb[1] end
+					return Null, Null, Null, Null
+				end
+				return impl(self, cfg)
+			end
+			return impl(self, table.unpack(args, 1, args.n))
+		end)
+		if ok then return r1, r2, r3, r4 end
+		warn("[BulbGui] " .. name .. " failed: " .. tostring(r1))
+		if fb then return fb[1] end
+		return Null, Null, Null, Null
+	end
+end
+
+local function finish(obj, frame)
+	obj.Destroy = function() pcall(function() frame:Destroy() end) end
+	obj.SetVisible = function(_, v) pcall(function() frame.Visible = v and true or false end) end
+	return obj
+end
+
+local function attachHold(obj, holdFn, duration)
+	local state = {fired = false}
+	if holdFn == noop then return state end
+	local timer
+	obj.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		state.fired = false
+		if timer then task.cancel(timer) end
+		timer = task.delay(duration, function()
+			timer = nil
+			state.fired = true
+			safe(holdFn)
+		end)
+	end)
+	obj.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if timer then task.cancel(timer) timer = nil end
+		end
+	end)
+	return state
 end
 
 local function makeRow(parent, height)
@@ -185,7 +876,7 @@ local function getFlow(parent)
 					local cw = (W - (c - 1) * 6) / c
 					local ok = true
 					for k = idx, idx + c - 1 do
-						if live[k].textW + 22 > cw then ok = false; break end
+						if live[k].textW * 1.12 + 34 > cw then ok = false; break end
 					end
 					if ok then n = c; break end
 				end
@@ -246,16 +937,82 @@ local function addDescription(frame, lbl, description)
 		TextXAlignment = LEFT,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "dim")
+	trk(Desc, "Text", description)
 	return Desc
+end
+
+local function fitRow(frame, lbl, desc, baseH, extra)
+	extra = extra or 0
+	lbl.TextWrapped = true
+	if desc then desc.TextWrapped = true end
+	local lastW, busy = -1, false
+	local function upd()
+		if busy then return end
+		local stacked = frame:GetAttribute("Stacked") == true
+		lbl.TextWrapped = not stacked
+		if stacked then return end
+		local w = lbl.AbsoluteSize.X
+		if w <= 0 then return end
+		busy = true
+		local lh = wrapH(lbl.Text, lbl.TextSize, lbl.Font, w)
+		local h
+		if desc then
+			local dw = math.max(desc.AbsoluteSize.X, w - 2)
+			local dh = wrapH(desc.Text, desc.TextSize, desc.Font, dw)
+			lbl.Size = UDim2.new(lbl.Size.X.Scale, lbl.Size.X.Offset, 0, lh)
+			desc.Position = UDim2.new(desc.Position.X.Scale, desc.Position.X.Offset, 0, 6 + lh + 2)
+			desc.Size = UDim2.new(desc.Size.X.Scale, desc.Size.X.Offset, 0, dh)
+			h = math.max(baseH, 6 + lh + 2 + dh + (extra > 0 and extra or 8))
+		elseif extra > 0 then
+			lbl.Size = UDim2.new(lbl.Size.X.Scale, lbl.Size.X.Offset, 0, math.max(20, lh))
+			h = math.max(baseH, 6 + lh + extra)
+		else
+			h = math.max(baseH, lh + 16)
+		end
+		if frame.Size.Y.Offset ~= h then
+			frame.Size = UDim2.new(frame.Size.X.Scale, frame.Size.X.Offset, 0, h)
+		end
+		busy = false
+	end
+	lbl:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		local w = lbl.AbsoluteSize.X
+		if w ~= lastW then
+			lastW = w
+			upd()
+		end
+	end)
+	lbl:GetPropertyChangedSignal("Text"):Connect(upd)
+	frame:GetAttributeChangedSignal("Stacked"):Connect(function() task.defer(upd) end)
+	task.defer(upd)
 end
 
 local currentBody = setmetatable({}, {__mode = "k"})
 local cardByBody = setmetatable({}, {__mode = "k"})
 local pageByLoose = setmetatable({}, {__mode = "k"})
 
+local function alive(inst)
+	return typeof(inst) == "Instance" and inst:IsDescendantOf(game)
+end
+
 local function getParent(self, config)
-	local container = (config and config.Parent) or self.TabContent
-	return currentBody[container] or container
+	local container = config and config.Parent
+	if typeof(container) ~= "Instance" then container = nil end
+	if not container then
+		local tc = self.TabContent
+		if typeof(tc) == "Instance" then container = tc end
+	end
+	if not container then
+		local lt = BulbGui._lastTab
+		if lt and typeof(lt.TabContent) == "Instance" then container = lt.TabContent end
+	end
+	if not container and BulbGui.Pages then
+		local tab = BulbGui:CreateTab("Main")
+		if tab and typeof(tab.TabContent) == "Instance" then container = tab.TabContent end
+	end
+	if not alive(container) then return nil end
+	local body = currentBody[container]
+	if body and alive(body) then return body, container end
+	return container, container
 end
 
 local function reg(parent, frame, name)
@@ -308,14 +1065,16 @@ local function buildPage(parent, title, desc)
 	Head.LayoutOrder = 1
 	Head.Parent = Scroll
 
-	label(Head, {
+	local PageTitleLbl = label(Head, {
 		Size = UDim2.new(1, 0, 0, 20), Text = title, Font = F_B, TextSize = 17,
 		TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "white")
+	trk(PageTitleLbl, "Text", title)
 	local Sub = label(Head, {
 		Size = UDim2.new(1, 0, 0, 14), Position = UDim2.new(0, 0, 0, 23), Text = desc or "",
 		Font = F_R, TextSize = 11, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "dim")
+	if desc and desc ~= "" then trk(Sub, "Text", desc) end
 
 	local Loose = Instance.new("Frame")
 	Loose.Name = "Loose"
@@ -374,17 +1133,25 @@ local function buildPage(parent, title, desc)
 	end
 
 	function page.Relayout()
+		local visibleCount = 0
+		for _, card in ipairs(page.Cards) do
+			if card.Frame.Parent and card.Frame.Visible then visibleCount += 1 end
+		end
+		local single = page.Compact or visibleCount <= 1
 		local cols = {ColL, ColR}
 		local weights = {0, 0}
 		for i, card in ipairs(page.Cards) do
-			local idx = 1
-			if not page.Compact and weights[1] > weights[2] then idx = 2 end
-			weights[idx] += card.Weight()
-			card.Frame.Parent = cols[idx]
-			card.Frame.LayoutOrder = i
+			if card.Frame.Parent then
+				local idx = 1
+				if not single and card.Frame.Visible and weights[1] > weights[2] then idx = 2 end
+				if card.Frame.Visible then weights[idx] += card.Weight() end
+				card.Frame.Parent = cols[idx]
+				card.Frame.LayoutOrder = i
+			end
 		end
-		ColR.Visible = not page.Compact
-		ColL.Size = page.Compact and UDim2.new(1, 0, 0, 0) or UDim2.new(0.5, -4, 0, 0)
+		ColR.Visible = not single
+		ColL.Size = single and UDim2.new(1, 0, 0, 0) or UDim2.new(0.5, -4, 0, 0)
+		ColR.Size = UDim2.new(0.5, -4, 0, 0)
 	end
 	local pending = false
 	function page.Request()
@@ -392,7 +1159,7 @@ local function buildPage(parent, title, desc)
 		pending = true
 		task.defer(function()
 			pending = false
-			page.Relayout()
+			pcall(page.Relayout)
 		end)
 	end
 	function page.SetCompact(state)
@@ -426,6 +1193,7 @@ local function buildPage(parent, title, desc)
 			c.Frame.Visible = show
 			if show then n += 1 end
 		end
+		page.Request()
 		return n
 	end
 
@@ -436,6 +1204,7 @@ local function buildCard(page, o)
 	local collapsed = o.Collapsed == true
 	local items = {}
 	local card = {Name = o.Text}
+	local hasDesc = o.Description ~= nil and o.Description ~= ""
 
 	local Root = Instance.new("Frame")
 	Root.Name = "Section"
@@ -462,7 +1231,8 @@ local function buildCard(page, o)
 
 	local Tile = Instance.new("Frame")
 	Tile.Size = UDim2.new(0, 32, 0, 32)
-	Tile.Position = UDim2.new(0, 12, 0, 10)
+	Tile.Position = UDim2.new(0, 12, 0.5, 0)
+	Tile.AnchorPoint = Vector2.new(0, 0.5)
 	Tile.BorderSizePixel = 0
 	bind(Tile, "BackgroundColor3", "soft")
 	Tile.Parent = Head
@@ -484,14 +1254,49 @@ local function buildCard(page, o)
 		}, "acc")
 	end
 
-	label(Head, {
-		Size = UDim2.new(1, -118, 0, 18), Position = UDim2.new(0, 54, 0, 9), Text = o.Text,
-		Font = F_B, TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
+	local TextBox = Instance.new("Frame")
+	TextBox.Name = "Texts"
+	TextBox.Size = UDim2.new(1, -120, 0, 0)
+	TextBox.AutomaticSize = Enum.AutomaticSize.Y
+	TextBox.Position = UDim2.new(0, 54, 0.5, 0)
+	TextBox.AnchorPoint = Vector2.new(0, 0.5)
+	TextBox.BackgroundTransparency = 1
+	TextBox.Parent = Head
+	local TL = Instance.new("UIListLayout")
+	TL.Padding = UDim.new(0, 2)
+	TL.SortOrder = Enum.SortOrder.LayoutOrder
+	TL.Parent = TextBox
+
+	local CardTitle = label(TextBox, {
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = o.Text,
+		Font = F_B, TextSize = 13, TextXAlignment = LEFT, TextYAlignment = Enum.TextYAlignment.Top,
+		TextWrapped = true, LayoutOrder = 1,
 	}, "white")
-	local Sub = label(Head, {
-		Size = UDim2.new(1, -118, 0, 14), Position = UDim2.new(0, 54, 0, 28), Text = o.Description or "",
-		Font = F_R, TextSize = 11, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
-	}, "dim")
+	trk(CardTitle, "Text", o.Text)
+
+	local Sub
+	if hasDesc then
+		Sub = label(TextBox, {
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = o.Description,
+			Font = F_R, TextSize = 11, TextXAlignment = LEFT, TextYAlignment = Enum.TextYAlignment.Top,
+			TextWrapped = true, LayoutOrder = 2,
+		}, "dim")
+		trk(Sub, "Text", o.Description)
+	else
+		Sub = label(TextBox, {
+			Size = UDim2.new(1, 0, 0, 14), Text = "", Font = F_R, TextSize = 11, TextXAlignment = LEFT,
+			TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = 2, Visible = false,
+		}, "dim")
+	end
+
+	local function fitHead()
+		local h = math.max(52, TextBox.AbsoluteSize.Y + 20)
+		if Head.Size.Y.Offset ~= h then
+			Head.Size = UDim2.new(1, 0, 0, h)
+		end
+	end
+	TextBox:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitHead)
+	task.defer(fitHead)
 
 	local Badge = label(Head, {
 		Size = UDim2.new(0, 26, 0, 18), Position = UDim2.new(1, -60, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5),
@@ -535,10 +1340,10 @@ local function buildCard(page, o)
 	BP.Parent = Body
 
 	local function setCollapsed(state)
-		collapsed = state
-		Body.Visible = not state
-		Div.Visible = not state
-		smoothTween(Arrow, {Rotation = state and 0 or 90}, 0.2)
+		collapsed = state and true or false
+		Body.Visible = not collapsed
+		Div.Visible = not collapsed
+		smoothTween(Arrow, {Rotation = collapsed and 0 or 90}, 0.2)
 		page.Request()
 	end
 	Head.MouseButton1Click:Connect(function() setCollapsed(not collapsed) end)
@@ -553,11 +1358,13 @@ local function buildCard(page, o)
 		table.insert(items, n)
 		Badge.Text = tostring(#items)
 		Badge.Visible = true
-		if not o.Description or o.Description == "" then
+		if not hasDesc then
 			Sub.Text = table.concat(items, "  •  ")
+			Sub.Visible = true
 		end
 		page.Request()
 	end
+	function card.IsCollapsed() return collapsed end
 
 	card.Frame = Root
 	card.Body = Body
@@ -570,17 +1377,19 @@ end
 
 function BulbGui:_initConfigSystem(config)
 	self._savedFlags = {}
-	local folderName = config.FolderName or "TumblrConfigs"
-	local fileName = config.FileName or "default.json"
-	if isfolder and makefolder and not isfolder(folderName) then
-		makefolder(folderName)
+	local folderName = tostring(config.FolderName or "TumblrConfigs")
+	local fileName = tostring(config.FileName or "default.json")
+	if isfolder and makefolder then
+		pcall(function()
+			if not isfolder(folderName) then makefolder(folderName) end
+		end)
 	end
 	local filePath = folderName .. "/" .. fileName
 
 	function self:_saveConfig()
 		if not writefile then return end
 		local success, result = pcall(function()
-			return writefile(filePath, HttpService:JSONEncode(self._savedFlags))
+			return writefile(filePath, HttpService:JSONEncode(BulbGui._savedFlags))
 		end)
 		if not success then
 			warn("[BulbGui] Failed to save config:", result)
@@ -588,18 +1397,17 @@ function BulbGui:_initConfigSystem(config)
 	end
 
 	function self:_loadConfig()
-		if not (isfile and readfile) or not isfile(filePath) then
-			print("[BulbGui] No config file found, using defaults")
-			return
-		end
+		if not (isfile and readfile) then return end
+		local exists = false
+		pcall(function() exists = isfile(filePath) end)
+		if not exists then return end
 		local success, result = pcall(function()
 			return HttpService:JSONDecode(readfile(filePath))
 		end)
 		if success and type(result) == "table" then
 			for key, value in pairs(result) do
-				self._savedFlags[key] = value
+				BulbGui._savedFlags[key] = value
 			end
-			print("[BulbGui] Config loaded from:", filePath)
 		else
 			warn("[BulbGui] Failed to load config:", result)
 		end
@@ -610,8 +1418,8 @@ end
 
 function BulbGui:_conn(signal, fn)
 	local c = signal:Connect(fn)
-	self._conns = self._conns or {}
-	table.insert(self._conns, c)
+	BulbGui._conns = BulbGui._conns or {}
+	table.insert(BulbGui._conns, c)
 	return c
 end
 
@@ -619,15 +1427,15 @@ function BulbGui:_calculateSize(config)
 	local viewport = workspace.CurrentCamera.ViewportSize
 	local desktop = viewport.Y > 1000 and viewport.X > 1000
 	local winW, winH
-	if config.Size then
+	if typeof(config.Size) == "UDim2" then
 		winW, winH = config.Size.X.Offset, config.Size.Y.Offset
 	elseif desktop then
-		winW, winH = 780, 520
+		winW, winH = 680, 520
 	else
-		winW, winH = math.min(viewport.X - 100, 780), math.min(viewport.Y - 60, 520)
+		winW, winH = math.min(viewport.X - 100, 680), math.min(viewport.Y - 60, 520)
 	end
 	local maxW, maxH = winW + P * 2, winH + P * 2
-	local scale = config.InitialScale or 0.6
+	local scale = toNum(config.InitialScale, 0.6)
 	local initW, initH = math.floor(maxW * scale), math.floor(maxH * scale)
 	self._maxSize = Vector2.new(maxW, maxH)
 	self._initSize = Vector2.new(initW, initH)
@@ -659,18 +1467,47 @@ function BulbGui:_saveWindowState()
 	if self._saveConfig then pcall(function() self:_saveConfig() end) end
 end
 
+function BulbGui:_setBodyVisible(vis)
+	local ui = self._ui
+	if not ui then return end
+	ui.NavList.Visible = vis
+	ui.SettingsHolder.Visible = vis
+	ui.SetLine.Visible = vis
+	self.Pages.Visible = vis
+end
+
+function BulbGui:_launcherCenter()
+	local b = self.ToggleBtn
+	if b and b.Parent then
+		return b.AbsolutePosition + b.AbsoluteSize / 2
+	end
+	local vp = workspace.CurrentCamera.ViewportSize
+	return Vector2.new(vp.X / 2, vp.Y / 2)
+end
+
+function BulbGui:_updateLauncher()
+	local ui = self._ui
+	if not ui or not ui.Dot then return end
+	smoothTween(ui.Dot, {BackgroundColor3 = self._open and T.ok or T.dim2}, 0.2)
+	ui.Pill.Visible = (not self._open) and (self._showStats ~= false)
+end
+
 function BulbGui:_hideWindow()
 	local S = self.Shadow
 	if not S or not S.Visible or self._animating then return end
 	self._animating = true
+	self._open = false
 	self:_saveWindowState()
-	local p, s = S.AbsolutePosition, S.AbsoluteSize
-	smoothTween(S, {
+	self:_updateLauncher()
+	local c = self:_launcherCenter()
+	TweenService:Create(S, TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
 		Size = UDim2.new(0, 0, 0, 0),
-		Position = UDim2.new(0, p.X + s.X / 2, 0, p.Y + s.Y / 2),
-	}, 0.4)
-	task.delay(0.4, function()
+		Position = UDim2.new(0, c.X, 0, c.Y),
+		ImageTransparency = 1,
+	}):Play()
+	task.delay(0.37, function()
 		S.Visible = false
+		S.ImageTransparency = 0.45
 		self._animating = false
 	end)
 end
@@ -679,29 +1516,35 @@ function BulbGui:_showWindow()
 	local S = self.Shadow
 	if not S or S.Visible or self._animating then return end
 	self._animating = true
+	self._open = true
+	self:_updateLauncher()
 	if self._minimized then
 		self._minimized = false
 		self.ResizeHandle.Visible = true
+		self:_setBodyVisible(true)
 	end
 	local targetW, targetH = self:_savedSizeOrDefault()
 	local viewport = workspace.CurrentCamera.ViewportSize
 	local cx = math.floor((viewport.X - targetW) / 2)
 	local cy = math.floor((viewport.Y - targetH) / 2)
+	local c = self:_launcherCenter()
 	S.Visible = true
+	S.ImageTransparency = 1
 	S.Size = UDim2.new(0, 0, 0, 0)
-	S.Position = UDim2.new(0, cx + targetW / 2, 0, cy + targetH / 2)
-	smoothTween(S, {
+	S.Position = UDim2.new(0, c.X, 0, c.Y)
+	TweenService:Create(S, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
 		Size = UDim2.new(0, targetW, 0, targetH),
 		Position = UDim2.new(0, cx, 0, cy),
-	}, 0.4)
-	task.delay(0.4, function()
+		ImageTransparency = 0.45,
+	}):Play()
+	task.delay(0.42, function()
 		self._animating = false
 		self:_applyLayout()
 	end)
 end
 
 function BulbGui:_toggleWindow()
-	if self.Shadow.Visible then self:_hideWindow() else self:_showWindow() end
+	if self.Shadow and self.Shadow.Visible then self:_hideWindow() else self:_showWindow() end
 end
 
 function BulbGui:_setMinimized(state)
@@ -712,10 +1555,15 @@ function BulbGui:_setMinimized(state)
 	if state then
 		self._restoreH = S.AbsoluteSize.Y
 		self.ResizeHandle.Visible = false
+		self:_setBodyVisible(false)
 		smoothTween(S, {Size = UDim2.new(0, w, 0, TOP_H + P * 2)}, 0.3)
 	else
 		smoothTween(S, {Size = UDim2.new(0, w, 0, self._restoreH or self._initSize.Y)}, 0.3)
-		task.delay(0.3, function() self.ResizeHandle.Visible = true end)
+		task.delay(0.3, function()
+			if self._minimized then return end
+			self.ResizeHandle.Visible = true
+			self:_setBodyVisible(true)
+		end)
 	end
 end
 
@@ -723,7 +1571,7 @@ function BulbGui:_applyLayout()
 	if self._animating or not self.Main then return end
 	local w = self.Main.AbsoluteSize.X
 	if w <= 0 then return end
-	local rail = w < 400
+	local rail = w < 360
 	self._rail = rail
 	local sbW = rail and SB_RAIL or SB_W
 	local ww = w - sbW
@@ -734,31 +1582,32 @@ function BulbGui:_applyLayout()
 
 	local u = self._ui
 	u.BrandText.Visible = not rail
-	u.BrandIcon.Position = rail and UDim2.new(0.5, 0, 0, 11) or UDim2.new(0, 12, 0, 11)
+	u.BrandIcon.Position = rail and UDim2.new(0.5, 0, 0, 13) or UDim2.new(0, 8, 0, 13)
 	u.BrandIcon.AnchorPoint = rail and Vector2.new(0.5, 0) or Vector2.new(0, 0)
-	self.NavList.Size = UDim2.new(1, -16, 1, -(NAV_Y + SET_H))
+	self.NavList.Size = UDim2.new(1, -12, 1, -(NAV_Y + SET_H))
 
 	for _, e in ipairs(self._entries) do e.SetRail(rail) end
 
-	local showPill = ww >= 440
+	local showPill = ww >= 390
+	local ctrlW = showPill and 190 or 68
 	u.Perf.Visible = showPill
-	u.Controls.Size = UDim2.new(0, showPill and 166 or 68, 1, 0)
-	u.SearchBar.Size = UDim2.new(1, -((showPill and 166 or 68) + 28), 0, 32)
-	local hint = (ww >= 360) and not UIS.TouchEnabled
+	u.Controls.Size = UDim2.new(0, ctrlW, 1, 0)
+	u.SearchBar.Size = UDim2.new(1, -(ctrlW + 28), 0, 32)
+	local hint = (ww >= 330) and not UIS.TouchEnabled
 	u.Hint.Visible = hint
 	u.SearchBox.Size = UDim2.new(1, hint and -84 or -38, 1, 0)
 
-	local compact = ww < 470
+	local compact = ww < 480
 	for _, e in ipairs(self._entries) do e.Page.SetCompact(compact) end
 end
 
 function BulbGui:_createScreenGui()
 	local ScreenGui = Instance.new("ScreenGui")
 	ScreenGui.Name = "BulbGui"
-	ScreenGui.Parent = CoreGui
 	ScreenGui.ResetOnSpawn = false
 	ScreenGui.IgnoreGuiInset = true
 	ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	ScreenGui.Parent = CoreGui
 	return ScreenGui
 end
 
@@ -829,72 +1678,122 @@ function BulbGui:_setupDraggableWindow(handles, Shadow)
 end
 
 function BulbGui:_createToggleButton(ScreenGui)
-	local ToggleBtn = Instance.new("TextButton")
-	ToggleBtn.Name = "ToggleBtn"
-	ToggleBtn.Size = UDim2.new(0, 46, 0, 46)
-	ToggleBtn.Position = UDim2.new(0, 15, 0, 60)
-	ToggleBtn.Text = ""
-	ToggleBtn.AutoButtonColor = false
-	bind(ToggleBtn, "BackgroundColor3", "acc")
-	ToggleBtn.Parent = ScreenGui
-	corner(ToggleBtn, 23)
+	local Btn = Instance.new("TextButton")
+	Btn.Name = "ToggleBtn"
+	Btn.Size = UDim2.new(0, 48, 0, 48)
+	Btn.Position = UDim2.new(0, 16, 0, 64)
+	Btn.Text = ""
+	Btn.AutoButtonColor = false
+	Btn.BorderSizePixel = 0
+	Btn.ZIndex = 50
+	bind(Btn, "BackgroundColor3", "bg900")
+	Btn.Parent = ScreenGui
+	corner(Btn, 24)
+	stroke(Btn, "acc", 2)
 
-	local ToggleIcon = Instance.new("ImageLabel")
-	ToggleIcon.Size = UDim2.new(0, 20, 0, 20)
-	ToggleIcon.Position = UDim2.new(0.5, 0, 0.5, 0)
-	ToggleIcon.AnchorPoint = Vector2.new(0.5, 0.5)
-	ToggleIcon.BackgroundTransparency = 1
-	ToggleIcon.Image = "rbxassetid://10723434711"
-	bind(ToggleIcon, "ImageColor3", "bg950")
-	ToggleIcon.Parent = ToggleBtn
+	local Grad = Instance.new("UIGradient")
+	Grad.Rotation = 45
+	bind(Grad, "Color", function() return ColorSequence.new(T.bg850, T.soft) end)
+	Grad.Parent = Btn
 
-	ToggleBtn.MouseButton1Click:Connect(function()
+	local Scale = Instance.new("UIScale")
+	Scale.Parent = Btn
+
+	local Icon = Instance.new("ImageLabel")
+	Icon.Size = UDim2.new(0, 22, 0, 22)
+	Icon.Position = UDim2.new(0.5, 0, 0.5, 0)
+	Icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	Icon.BackgroundTransparency = 1
+	Icon.Image = "rbxassetid://10723434711"
+	Icon.ZIndex = 51
+	bind(Icon, "ImageColor3", "acc")
+	Icon.Parent = Btn
+
+	local Dot = Instance.new("Frame")
+	Dot.Size = UDim2.new(0, 11, 0, 11)
+	Dot.Position = UDim2.new(1, -1, 0, 1)
+	Dot.AnchorPoint = Vector2.new(1, 0)
+	Dot.BorderSizePixel = 0
+	Dot.BackgroundColor3 = T.ok
+	Dot.ZIndex = 52
+	Dot.Parent = Btn
+	corner(Dot, 6)
+	stroke(Dot, "bg900", 2)
+
+	local Pill = Instance.new("Frame")
+	Pill.Size = UDim2.new(0, 96, 0, 18)
+	Pill.Position = UDim2.new(0.5, 0, 1, 8)
+	Pill.AnchorPoint = Vector2.new(0.5, 0)
+	Pill.BorderSizePixel = 0
+	Pill.Visible = false
+	Pill.ZIndex = 51
+	bind(Pill, "BackgroundColor3", "bg900")
+	Pill.Parent = Btn
+	corner(Pill, 9)
+	stroke(Pill, "border", 1)
+	local PillText = label(Pill, {
+		Size = UDim2.new(1, 0, 1, 0), Text = "", Font = F_C, TextSize = 9, RichText = true, ZIndex = 52,
+	}, "text")
+
+	local ui = self._ui
+	ui.Dot, ui.Pill, ui.PillText = Dot, Pill, PillText
+
+	local hovering = false
+	Btn.MouseButton1Click:Connect(function()
 		if self._toggleMoved then
 			self._toggleMoved = false
 			return
 		end
 		self:_toggleWindow()
 	end)
-	ToggleBtn.MouseEnter:Connect(function()
-		smoothTween(ToggleBtn, {Size = UDim2.new(0, 50, 0, 50), BackgroundColor3 = T.accDark})
+	Btn.MouseEnter:Connect(function()
+		hovering = true
+		smoothTween(Scale, {Scale = 1.1}, 0.15)
+		smoothTween(Icon, {Rotation = 15}, 0.2)
+		smoothTween(Grad, {Rotation = 225}, 0.4)
 	end)
-	ToggleBtn.MouseLeave:Connect(function()
-		smoothTween(ToggleBtn, {Size = UDim2.new(0, 46, 0, 46), BackgroundColor3 = T.acc})
+	Btn.MouseLeave:Connect(function()
+		hovering = false
+		smoothTween(Scale, {Scale = 1}, 0.15)
+		smoothTween(Icon, {Rotation = 0}, 0.2)
+		smoothTween(Grad, {Rotation = 45}, 0.4)
 	end)
+	Btn.MouseButton1Down:Connect(function() smoothTween(Scale, {Scale = 0.9}, 0.08) end)
+	Btn.MouseButton1Up:Connect(function() smoothTween(Scale, {Scale = hovering and 1.1 or 1}, 0.12) end)
 
-	local toggleDragging = false
-	local toggleDragInput, toggleDragStart, toggleStartPos
-	ToggleBtn.InputBegan:Connect(function(input)
+	local dragging = false
+	local dragInput, dragStart, startPos
+	Btn.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			toggleDragging = true
+			dragging = true
 			self._toggleMoved = false
-			toggleDragStart = input.Position
-			toggleStartPos = ToggleBtn.Position
+			dragStart = input.Position
+			startPos = Btn.Position
 			input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then
-					toggleDragging = false
+					dragging = false
 				end
 			end)
 		end
 	end)
-	ToggleBtn.InputChanged:Connect(function(input)
+	Btn.InputChanged:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			toggleDragInput = input
+			dragInput = input
 		end
 	end)
 	self:_conn(UIS.InputChanged, function(input)
-		if input == toggleDragInput and toggleDragging then
-			local delta = input.Position - toggleDragStart
-			if delta.Magnitude > 6 then
-				self._toggleMoved = true
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 6 then self._toggleMoved = true end
+			if self._toggleMoved then
+				local vp = workspace.CurrentCamera.ViewportSize
+				local nx = math.clamp(startPos.X.Offset + delta.X, 0, math.max(0, vp.X - 48))
+				local ny = math.clamp(startPos.Y.Offset + delta.Y, 0, math.max(0, vp.Y - 48))
+				Btn.Position = UDim2.new(0, nx, 0, ny)
 			end
-			ToggleBtn.Position = UDim2.new(
-				toggleStartPos.X.Scale, toggleStartPos.X.Offset + delta.X,
-				toggleStartPos.Y.Scale, toggleStartPos.Y.Offset + delta.Y
-			)
 		end
 	end)
-	return ToggleBtn
+	return Btn
 end
 
 function BulbGui:_createNotifHolder(ScreenGui)
@@ -990,12 +1889,15 @@ function BulbGui:_showLoadNotification(config, name)
 	if config.LoadedNotification ~= false then
 		task.spawn(function()
 			task.wait(0.1)
+			local prev = self._gate
+			self._gate = false
 			self:Notify({
 				Title = config.NotifyTitle or "Load Script",
 				Content = config.NotifyContent or (name .. " on initialisation!"),
 				Duration = config.NotifyDuration or 3,
 				Image = config.NotifyImage or "10723434711"
 			})
+			self._gate = prev
 		end)
 	end
 end
@@ -1004,7 +1906,7 @@ function BulbGui:_registerNav(name, icon, page, order, holder, autoClick)
 	local active = false
 	local Btn = Instance.new("TextButton")
 	Btn.Name = "Nav_" .. name
-	Btn.Size = UDim2.new(1, 0, 0, 38)
+	Btn.Size = UDim2.new(1, 0, 0, 28)
 	Btn.Text = ""
 	Btn.AutoButtonColor = false
 	Btn.BorderSizePixel = 0
@@ -1012,12 +1914,12 @@ function BulbGui:_registerNav(name, icon, page, order, holder, autoClick)
 	bind(Btn, "BackgroundColor3", function() return active and T.soft or T.bg850 end)
 	Btn.BackgroundTransparency = 1
 	Btn.Parent = holder or self.NavList
-	corner(Btn, 10)
+	corner(Btn, 8)
 	local S = stroke(Btn, function() return active and T.accBorder or T.border end, 1, 1)
 
 	local Icon = Instance.new("ImageLabel")
-	Icon.Size = UDim2.new(0, 16, 0, 16)
-	Icon.Position = UDim2.new(0, 12, 0.5, 0)
+	Icon.Size = UDim2.new(0, 14, 0, 14)
+	Icon.Position = UDim2.new(0, 9, 0.5, 0)
 	Icon.AnchorPoint = Vector2.new(0, 0.5)
 	Icon.BackgroundTransparency = 1
 	Icon.Image = "rbxassetid://" .. tostring(icon or 4483362458)
@@ -1025,16 +1927,17 @@ function BulbGui:_registerNav(name, icon, page, order, holder, autoClick)
 	Icon.Parent = Btn
 
 	local Label = label(Btn, {
-		Size = UDim2.new(1, -78, 1, 0), Position = UDim2.new(0, 38, 0, 0), Text = name,
-		Font = F_M, TextSize = 12, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
+		Size = UDim2.new(1, -52, 1, 0), Position = UDim2.new(0, 28, 0, 0), Text = name,
+		Font = F_M, TextSize = 11, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, function() return active and T.acc or T.dim end)
+	trk(Label, "Text", name)
 
 	local Badge = label(Btn, {
-		Size = UDim2.new(0, 26, 0, 16), Position = UDim2.new(1, -8, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5),
-		Text = "", Font = F_C, TextSize = 10, BackgroundTransparency = 0, Visible = false,
+		Size = UDim2.new(0, 20, 0, 14), Position = UDim2.new(1, -5, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5),
+		Text = "", Font = F_C, TextSize = 9, BackgroundTransparency = 0, Visible = false,
 	}, "dim")
 	bind(Badge, "BackgroundColor3", "bg950")
-	corner(Badge, 8)
+	corner(Badge, 7)
 
 	local entry = {Name = name, Page = page, Btn = Btn, Label = Label, Icon = Icon, Badge = Badge, Frame = page.Scroll}
 
@@ -1049,7 +1952,7 @@ function BulbGui:_registerNav(name, icon, page, order, holder, autoClick)
 	function entry.SetRail(rail)
 		Label.Visible = not rail
 		Badge.Visible = (not rail) and page.GetCount() > 0
-		Icon.Position = rail and UDim2.new(0.5, 0, 0.5, 0) or UDim2.new(0, 12, 0.5, 0)
+		Icon.Position = rail and UDim2.new(0.5, 0, 0.5, 0) or UDim2.new(0, 9, 0.5, 0)
 		Icon.AnchorPoint = rail and Vector2.new(0.5, 0.5) or Vector2.new(0, 0.5)
 	end
 
@@ -1075,7 +1978,7 @@ function BulbGui:_registerNav(name, icon, page, order, holder, autoClick)
 end
 
 function BulbGui:_selectTab(entry)
-	if not entry then return end
+	if not entry or not self._entries then return end
 	local changed = self._activeTab ~= entry
 	self._activeTab = entry
 	for _, e in ipairs(self._entries) do
@@ -1112,20 +2015,45 @@ function BulbGui:_search(q)
 end
 
 function BulbGui:Init(config)
+	if type(config) == "string" then
+		config = {Name = config}
+	elseif type(config) ~= "table" then
+		config = {}
+	end
 	if CoreGui:FindFirstChild("BulbGui") then
 		CoreGui.BulbGui:Destroy()
 	end
 	if self._conns then
 		for _, c in ipairs(self._conns) do pcall(function() c:Disconnect() end) end
 	end
-	if self._afkConn then
-		pcall(function() self._afkConn:Disconnect() end)
-		self._afkConn = nil
-	end
 	self._conns = {}
 	table.clear(bindings)
-	config = config or {}
 	self:_initConfigSystem(config)
+
+	local savedLang = normalizeLang(config.Language or self._savedFlags["_Language"])
+	self._savedFlags["_Language"] = savedLang
+	currentLang = savedLang
+	self._lang = savedLang
+	translatables = {}
+	table.clear(transQueue)
+	transWorking = false
+	transBackoff = 0
+	transEmail = config.TranslateEmail and tostring(config.TranslateEmail) or nil
+	transSource = "Autodetect"
+	if type(config.SourceLanguage) == "string" and config.SourceLanguage ~= "" then
+		local sl = normalizeLang(config.SourceLanguage)
+		if LANG_CODES[sl] and LANG_CODES[sl] ~= "" then
+			transSource = LANG_CODES[sl]
+		elseif string.lower(config.SourceLanguage) ~= "autodetect" and #config.SourceLanguage <= 5 then
+			transSource = string.lower(config.SourceLanguage)
+		end
+	end
+	local savedCache = self._savedFlags["_TransCache"]
+	transCache = type(savedCache) == "table" and savedCache or {}
+	transDirty = false
+
+	self._version = math.max(0, math.floor(toNum(config.Version, GUI_VERSION)))
+	self._gate = false
 
 	local themeDef = findTheme(config.Theme or self._savedFlags["_Theme"])
 	setPalette(themeDef)
@@ -1133,10 +2061,14 @@ function BulbGui:Init(config)
 
 	self._entries, self._activeTab, self._query = {}, nil, ""
 	self._minimized, self._animating, self._rail = false, false, nil
+	self._open = true
+	self._lastTab = nil
+	self._showStats = config.ShowStats ~= false
+	self._fps, self._ping = 0, 0
 	self.Tabs = {}
 	self.ActiveNotifs = {}
 
-	local name = config.Name or "BulbGui"
+	local name = tostring(config.Name or "BulbGui")
 	self:_showLoadNotification(config, name)
 	local size = self:_calculateSize(config)
 	local ScreenGui = self:_createScreenGui()
@@ -1183,22 +2115,22 @@ function BulbGui:Init(config)
 	Brand.Parent = Sidebar
 
 	local BrandLine = Instance.new("Frame")
-	BrandLine.Size = UDim2.new(1, -24, 0, 1)
-	BrandLine.Position = UDim2.new(0, 12, 1, -1)
+	BrandLine.Size = UDim2.new(1, -16, 0, 1)
+	BrandLine.Position = UDim2.new(0, 8, 1, -1)
 	BrandLine.BorderSizePixel = 0
 	bind(BrandLine, "BackgroundColor3", "border")
 	BrandLine.Parent = Brand
 
 	local BrandIcon = Instance.new("Frame")
-	BrandIcon.Size = UDim2.new(0, 34, 0, 34)
-	BrandIcon.Position = UDim2.new(0, 12, 0, 11)
+	BrandIcon.Size = UDim2.new(0, 26, 0, 26)
+	BrandIcon.Position = UDim2.new(0, 8, 0, 13)
 	BrandIcon.BorderSizePixel = 0
 	bind(BrandIcon, "BackgroundColor3", "soft")
 	BrandIcon.Parent = Brand
-	corner(BrandIcon, 10)
+	corner(BrandIcon, 8)
 	stroke(BrandIcon, "accBorder", 1)
 	local BIcon = Instance.new("ImageLabel")
-	BIcon.Size = UDim2.new(0, 18, 0, 18)
+	BIcon.Size = UDim2.new(0, 14, 0, 14)
 	BIcon.Position = UDim2.new(0.5, 0, 0.5, 0)
 	BIcon.AnchorPoint = Vector2.new(0.5, 0.5)
 	BIcon.BackgroundTransparency = 1
@@ -1207,33 +2139,25 @@ function BulbGui:Init(config)
 	BIcon.Parent = BrandIcon
 
 	local BrandText = Instance.new("Frame")
-	BrandText.Size = UDim2.new(1, -54, 1, 0)
-	BrandText.Position = UDim2.new(0, 54, 0, 0)
+	BrandText.Size = UDim2.new(1, -40, 1, 0)
+	BrandText.Position = UDim2.new(0, 40, 0, 0)
 	BrandText.BackgroundTransparency = 1
 	BrandText.Parent = Brand
-	local titleW = math.min(measure(name, 15, F_B) + 4, SB_W - 54 - 52)
 	label(BrandText, {
-		Size = UDim2.new(0, titleW, 0, 18), Position = UDim2.new(0, 0, 0, 10), Text = name,
-		Font = F_B, TextSize = 15, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
+		Size = UDim2.new(1, -4, 0, 16), Position = UDim2.new(0, 0, 0, 11), Text = name,
+		Font = F_B, TextSize = 12, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "white")
-	local badgeText = config.Badge or ("v" .. TVersion)
-	local BadgeL = label(BrandText, {
-		Size = UDim2.new(0, measure(badgeText, 9, F_C) + 10, 0, 14), Position = UDim2.new(0, titleW + 6, 0, 12),
-		Text = badgeText, Font = F_C, TextSize = 9, BackgroundTransparency = 0,
-	}, "acc")
-	bind(BadgeL, "BackgroundColor3", "soft")
-	corner(BadgeL, 4)
-	stroke(BadgeL, "accBorder", 1)
+	local badgeText = tostring(config.Badge or ("v" .. TVersion))
+	if config.Subtitle then badgeText = badgeText .. " · " .. tostring(config.Subtitle) end
 	label(BrandText, {
-		Size = UDim2.new(1, -4, 0, 14), Position = UDim2.new(0, 0, 0, 30),
-		Text = config.Subtitle or "Advanced UI Framework", Font = F_R, TextSize = 11,
-		TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
-	}, "dim")
+		Size = UDim2.new(1, -4, 0, 12), Position = UDim2.new(0, 0, 0, 28), Text = badgeText,
+		Font = F_C, TextSize = 9, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
+	}, "acc")
 
 	local NavList = Instance.new("ScrollingFrame")
 	NavList.Name = "NavList"
-	NavList.Size = UDim2.new(1, -16, 1, -(NAV_Y + SET_H))
-	NavList.Position = UDim2.new(0, 8, 0, NAV_Y)
+	NavList.Size = UDim2.new(1, -12, 1, -(NAV_Y + SET_H))
+	NavList.Position = UDim2.new(0, 6, 0, NAV_Y)
 	NavList.BackgroundTransparency = 1
 	NavList.BorderSizePixel = 0
 	NavList.ScrollBarThickness = 0
@@ -1241,21 +2165,22 @@ function BulbGui:Init(config)
 	NavList.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	NavList.Parent = Sidebar
 	local NL = Instance.new("UIListLayout")
-	NL.Padding = UDim.new(0, 4)
+	NL.Padding = UDim.new(0, 3)
 	NL.SortOrder = Enum.SortOrder.LayoutOrder
 	NL.Parent = NavList
 
-	local toggleKey = config.ToggleKey or Enum.KeyCode.RightShift
+	local toggleKey = config.ToggleKey
+	if typeof(toggleKey) ~= "EnumItem" then toggleKey = Enum.KeyCode.RightShift end
 	local SetLine = Instance.new("Frame")
-	SetLine.Size = UDim2.new(1, -24, 0, 1)
-	SetLine.Position = UDim2.new(0, 12, 1, -(SET_H - 4))
+	SetLine.Size = UDim2.new(1, -16, 0, 1)
+	SetLine.Position = UDim2.new(0, 8, 1, -(SET_H - 2))
 	SetLine.BorderSizePixel = 0
 	bind(SetLine, "BackgroundColor3", "border")
 	SetLine.Parent = Sidebar
 	local SettingsHolder = Instance.new("Frame")
 	SettingsHolder.Name = "SettingsHolder"
-	SettingsHolder.Size = UDim2.new(1, -16, 0, 38)
-	SettingsHolder.Position = UDim2.new(0, 8, 1, -46)
+	SettingsHolder.Size = UDim2.new(1, -12, 0, 28)
+	SettingsHolder.Position = UDim2.new(0, 6, 1, -36)
 	SettingsHolder.BackgroundTransparency = 1
 	SettingsHolder.Parent = Sidebar
 
@@ -1279,7 +2204,7 @@ function BulbGui:Init(config)
 	TopLine.Parent = TopBar
 
 	local SearchBar = Instance.new("Frame")
-	SearchBar.Size = UDim2.new(1, -194, 0, 32)
+	SearchBar.Size = UDim2.new(1, -218, 0, 32)
 	SearchBar.Position = UDim2.new(0, 14, 0.5, 0)
 	SearchBar.AnchorPoint = Vector2.new(0, 0.5)
 	SearchBar.BorderSizePixel = 0
@@ -1295,13 +2220,13 @@ function BulbGui:Init(config)
 	Ring.Parent = SearchBar
 	corner(Ring, 5)
 	stroke(Ring, "acc", 1.5)
-	local Handle = Instance.new("Frame")
-	Handle.Size = UDim2.new(0, 5, 0, 2)
-	Handle.Position = UDim2.new(0, 19, 0.5, 5)
-	Handle.Rotation = 45
-	Handle.BorderSizePixel = 0
-	bind(Handle, "BackgroundColor3", "acc")
-	Handle.Parent = SearchBar
+	local SHandle = Instance.new("Frame")
+	SHandle.Size = UDim2.new(0, 5, 0, 2)
+	SHandle.Position = UDim2.new(0, 19, 0.5, 5)
+	SHandle.Rotation = 45
+	SHandle.BorderSizePixel = 0
+	bind(SHandle, "BackgroundColor3", "acc")
+	SHandle.Parent = SearchBar
 
 	local SearchBox = Instance.new("TextBox")
 	SearchBox.Size = UDim2.new(1, -84, 1, 0)
@@ -1328,7 +2253,7 @@ function BulbGui:Init(config)
 	corner(Hint, 5)
 
 	local Controls = Instance.new("Frame")
-	Controls.Size = UDim2.new(0, 166, 1, 0)
+	Controls.Size = UDim2.new(0, 190, 1, 0)
 	Controls.Position = UDim2.new(1, -12, 0, 0)
 	Controls.AnchorPoint = Vector2.new(1, 0)
 	Controls.BackgroundTransparency = 1
@@ -1341,13 +2266,31 @@ function BulbGui:Init(config)
 	CL.SortOrder = Enum.SortOrder.LayoutOrder
 	CL.Parent = Controls
 
-	local Perf = label(Controls, {
-		Size = UDim2.new(0, 94, 0, 28), Text = "", Font = F_C, TextSize = 11, RichText = true,
-		BackgroundTransparency = 0, LayoutOrder = 1,
-	}, "text")
+	local Perf = Instance.new("Frame")
+	Perf.Size = UDim2.new(0, 118, 0, 28)
+	Perf.LayoutOrder = 1
+	Perf.BorderSizePixel = 0
 	bind(Perf, "BackgroundColor3", "bg950")
+	Perf.Parent = Controls
 	corner(Perf, 10)
 	stroke(Perf, "border", 1)
+	local Bars = {}
+	local barH = {5, 8, 11, 14}
+	for i = 1, 4 do
+		local b = Instance.new("Frame")
+		b.Size = UDim2.new(0, 3, 0, barH[i])
+		b.AnchorPoint = Vector2.new(0, 1)
+		b.Position = UDim2.new(0, 9 + (i - 1) * 5, 1, -7)
+		b.BorderSizePixel = 0
+		bind(b, "BackgroundColor3", "border")
+		b.Parent = Perf
+		corner(b, 1)
+		Bars[i] = b
+	end
+	local PerfText = label(Perf, {
+		Size = UDim2.new(1, -34, 1, 0), Position = UDim2.new(0, 32, 0, 0), Text = "", Font = F_C,
+		TextSize = 10, RichText = true, TextXAlignment = LEFT,
+	}, "text")
 
 	local function ctrlBtn(text, order, hoverBg, hoverText, size)
 		local B = Instance.new("TextButton")
@@ -1380,6 +2323,10 @@ function BulbGui:Init(config)
 	Pages.ClipsDescendants = true
 	Pages.Parent = Workspace
 
+	ui.BrandText, ui.BrandIcon = BrandText, BrandIcon
+	ui.Perf, ui.Controls, ui.SearchBar, ui.SearchBox, ui.Hint = Perf, Controls, SearchBar, SearchBox, Hint
+	ui.NavList, ui.SettingsHolder, ui.SetLine = NavList, SettingsHolder, SetLine
+
 	local ToggleBtn = self:_createToggleButton(ScreenGui)
 	self:_setupDraggableWindow({Brand, TopBar}, Shadow)
 	local ResizeHandle = self:_createResizeHandle(Shadow)
@@ -1398,9 +2345,6 @@ function BulbGui:Init(config)
 	self.SearchBox = SearchBox
 	self.NotifHolder = self:_createNotifHolder(ScreenGui)
 
-	ui.BrandText, ui.BrandIcon = BrandText, BrandIcon
-	ui.Perf, ui.Controls, ui.SearchBar, ui.SearchBox, ui.Hint = Perf, Controls, SearchBar, SearchBox, Hint
-
 	self:_conn(Main:GetPropertyChangedSignal("AbsoluteSize"), function() self:_applyLayout() end)
 
 	local frames, acc = 0, 0
@@ -1410,13 +2354,28 @@ function BulbGui:Init(config)
 		if acc >= 0.5 then
 			local fps = math.floor(frames / acc + 0.5)
 			frames, acc = 0, 0
+			local ping = 0
+			pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5) end)
+			self._fps, self._ping = fps, ping
+			local fc = fps >= 50 and T.ok or (fps >= 30 and T.warn or T.red)
+			local pc = ping <= 0 and T.dim2 or (ping < 100 and T.ok or (ping < 180 and T.warn or T.red))
+			local n = 0
+			if ping > 0 then
+				n = ping < 60 and 4 or (ping < 110 and 3 or (ping < 180 and 2 or 1))
+			end
+			local msText = ping > 0 and (ping .. "ms") or "--"
+			local rich = string.format(
+				'<font color="#%s">%d fps</font>  <font color="#%s">%s</font>',
+				fc:ToHex(), fps, pc:ToHex(), msText
+			)
 			if Shadow.Visible and Perf.Visible then
-				local ping = 0
-				pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5) end)
-				Perf.Text = string.format(
-					'<font color="#%s">%d FPS</font> <font color="#%s">|</font> <font color="#%s">%d ms</font>',
-					T.ok:ToHex(), fps, T.dim2:ToHex(), T.acc:ToHex(), ping
-				)
+				PerfText.Text = rich
+				for i, b in ipairs(Bars) do
+					b.BackgroundColor3 = i <= n and pc or T.border
+				end
+			end
+			if ui.PillText and ui.Pill.Visible then
+				ui.PillText.Text = rich
 			end
 		end
 	end)
@@ -1442,7 +2401,19 @@ function BulbGui:Init(config)
 	end)
 	self:CreateSettingsParagraph({
 		Title = "Information",
-		Content = "BulbGui Version: " .. TVersion .. "\nCurrent User: " .. Players.LocalPlayer.Name .. "\nGame: " .. gameName
+		Content = "BulbGui Version: " .. TVersion .. "\nGUI Version: " .. self._version .. "\nCurrent User: " .. Players.LocalPlayer.Name .. "\nGame: " .. gameName,
+		NoTranslate = true,
+	})
+
+	self:CreateSettingsDropdown({
+		Name = "Language",
+		Description = "Select the interface language",
+		Options = LANG_LIST,
+		CurrentOption = currentLang,
+		Flag = "_Language",
+		Callback = function(opt)
+			if type(opt) == "string" then BulbGui:SetLanguage(opt) end
+		end
 	})
 
 	local themeNames = {}
@@ -1454,7 +2425,7 @@ function BulbGui:Init(config)
 		CurrentOption = self._themeName,
 		Flag = "_Theme",
 		Callback = function(opt)
-			if type(opt) == "string" then self:SetTheme(opt) end
+			if type(opt) == "string" then BulbGui:SetTheme(opt) end
 		end
 	})
 	self:CreateSettingsKeybind({
@@ -1462,10 +2433,12 @@ function BulbGui:Init(config)
 		Description = "Show or hide the window",
 		CurrentKeybind = toggleKey,
 		Flag = "_ToggleKey",
-		Callback = function() self:_toggleWindow() end
+		Callback = function() BulbGui:_toggleWindow() end
 	})
 
+	self:_updateLauncher()
 	task.defer(function() self:_applyLayout() end)
+	self._gate = true
 	return self
 end
 
@@ -1479,15 +2452,79 @@ function BulbGui:SetTheme(name)
 	end
 end
 
+function BulbGui:SetLanguage(lang)
+	lang = normalizeLang(lang)
+	currentLang = lang
+	self._lang = lang
+	transBackoff = 0
+	clearQueue()
+	local live = {}
+	for _, e in ipairs(translatables) do
+		if e.inst and e.inst.Parent then live[#live + 1] = e end
+	end
+	translatables = live
+	for _, e in ipairs(live) do
+		applyEntry(e)
+	end
+	if self._savedFlags then
+		self._savedFlags["_Language"] = lang
+		if self._saveConfig then pcall(function() self:_saveConfig() end) end
+	end
+	return true
+end
+
+function BulbGui:GetLanguage()
+	return currentLang
+end
+
+function BulbGui:Show() self:_showWindow() end
+function BulbGui:Hide() self:_hideWindow() end
+function BulbGui:ToggleUI() self:_toggleWindow() end
+function BulbGui:IsVisible() return self.Shadow ~= nil and self.Shadow.Visible end
+function BulbGui:GetStats() return self._fps or 0, self._ping or 0 end
+
+function BulbGui:Destroy()
+	if BulbGui._conns then
+		for _, c in ipairs(BulbGui._conns) do pcall(function() c:Disconnect() end) end
+	end
+	BulbGui._conns = {}
+	table.clear(bindings)
+	clearQueue()
+	translatables = {}
+	if BulbGui.ScreenGui then pcall(function() BulbGui.ScreenGui:Destroy() end) end
+	BulbGui.ScreenGui, BulbGui.Main, BulbGui.Shadow, BulbGui.NotifHolder = nil, nil, nil, nil
+	BulbGui.Tabs, BulbGui._entries, BulbGui._lastTab, BulbGui.Pages = {}, {}, nil, nil
+end
+
+function BulbGui:GetFlag(key)
+	return self._savedFlags and self._savedFlags[key]
+end
+
+function BulbGui:SetFlag(key, value)
+	if not self._savedFlags or key == nil then return false end
+	self._savedFlags[key] = value
+	if self._saveConfig then pcall(function() self:_saveConfig() end) end
+	return true
+end
+
+function BulbGui:GetVersion()
+	return self._version or GUI_VERSION
+end
+
 function BulbGui:Notify(config)
 	config = config or {}
-	local title = config.Title or "Notification"
-	local content = config.Content or "This is a notification"
-	local duration = config.Duration or 3
-	local image = config.Image or "10723434711"
-	if not self.NotifHolder then return end
+	if type(config) == "string" then config = {Content = config} end
+	if config.Title and not config.Content then
+		config.Content = config.Title
+		config.Title = nil
+	end
+	local title = toStr(config.Title, "Notification")
+	local content = toStr(config.Content, "This is a notification")
+	local duration = toNum(config.Duration, 3)
+	local image = toStr(config.Image, "10723434711")
+	if not self.NotifHolder or not alive(self.NotifHolder) then return end
 
-	local list = self.ActiveNotifs
+	local list = BulbGui.ActiveNotifs
 	list.n = (list.n or 0) + 1
 	local id = list.n
 	table.insert(list, id)
@@ -1532,21 +2569,23 @@ function BulbGui:Notify(config)
 	NIcon.Position = UDim2.new(0, 0, 0.5, 0)
 	NIcon.AnchorPoint = Vector2.new(0, 0.5)
 	NIcon.BackgroundTransparency = 1
-	NIcon.Image = "rbxassetid://" .. tostring(image)
+	NIcon.Image = "rbxassetid://" .. image
 	bind(NIcon, "ImageColor3", "acc")
 	NIcon.ZIndex = 201
 	NIcon.Parent = TitleRow
 
-	label(TitleRow, {
+	local NTitleLbl = label(TitleRow, {
 		Size = UDim2.new(1, -24, 1, 0), Position = UDim2.new(0, 24, 0, 0), Text = title, Font = F_B,
 		TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 201,
 	}, "white")
+	trk(NTitleLbl, "Text", title)
 
-	label(Notif, {
+	local NContentLbl = label(Notif, {
 		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = content, Font = F_R,
 		TextSize = 12, TextXAlignment = LEFT, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
 		LayoutOrder = 2, ZIndex = 201,
 	}, "dim")
+	trk(NContentLbl, "Text", content)
 
 	local ProgressBg = Instance.new("Frame")
 	ProgressBg.Size = UDim2.new(1, 0, 0, 3)
@@ -1567,9 +2606,11 @@ function BulbGui:Notify(config)
 	TweenService:Create(ProgressFill, TweenInfo.new(duration, Enum.EasingStyle.Linear), {Size = UDim2.new(0, 0, 1, 0)}):Play()
 
 	task.delay(duration, function()
-		TweenService:Create(Scale, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {Scale = 0}):Play()
+		pcall(function()
+			TweenService:Create(Scale, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {Scale = 0}):Play()
+		end)
 		task.wait(0.22)
-		Notif:Destroy()
+		pcall(function() Notif:Destroy() end)
 		local idx = table.find(list, id)
 		if idx then table.remove(list, idx) end
 	end)
@@ -1577,12 +2618,13 @@ end
 
 function BulbGui:ConfirmationAction(config)
 	config = config or {}
-	local title = config.Title or "Confirmation"
-	local message = config.Message or "Are you sure?"
-	local confirmText = config.ConfirmText or "Yes"
-	local cancelText = config.CancelText or "No"
-	local onConfirm = config.OnConfirm or function() end
-	local onCancel = config.OnCancel or function() end
+	if not self.ScreenGui or not alive(self.ScreenGui) then return end
+	local title = tl(toStr(config.Title, "Confirmation"))
+	local message = tl(toStr(config.Message, "Are you sure?"))
+	local confirmText = tl(toStr(config.ConfirmText, "Yes"))
+	local cancelText = tl(toStr(config.CancelText, "No"))
+	local onConfirm = toFn(config.OnConfirm)
+	local onCancel = toFn(config.OnCancel)
 
 	local Overlay = Instance.new("Frame")
 	Overlay.Size = UDim2.new(1, 0, 1, 0)
@@ -1595,7 +2637,10 @@ function BulbGui:ConfirmationAction(config)
 	smoothTween(Overlay, {BackgroundTransparency = 0.5}, 0.2)
 
 	local dialogW = 300
-	local msgSize = TextService:GetTextSize(message, 13, F_R, Vector2.new(dialogW - 32, 1000))
+	local okSize, msgSize = pcall(function()
+		return TextService:GetTextSize(message, 13, F_R, Vector2.new(dialogW - 32, 1000))
+	end)
+	if not okSize then msgSize = Vector2.new(dialogW - 32, 40) end
 	local dialogH = 48 + msgSize.Y + 14 + 34 + 16
 
 	local Dialog = Instance.new("Frame")
@@ -1655,6 +2700,7 @@ function BulbGui:ConfirmationAction(config)
 		B.TextColor3 = T.white
 		B.Font = F_B
 		B.TextSize = 13
+		B.TextTruncate = Enum.TextTruncate.AtEnd
 		B.AutoButtonColor = false
 		B.LayoutOrder = order
 		B.ZIndex = 102
@@ -1665,8 +2711,9 @@ function BulbGui:ConfirmationAction(config)
 		return B
 	end
 
-	local CancelBtn = makeBtn(cancelText, T.border, T.border:Lerp(T.acc, 0.3), 0)
-	local ConfirmBtn = makeBtn(confirmText, T.red, T.redDark, 1)
+	local single = config.Single == true
+	local CancelBtn = (not single) and makeBtn(cancelText, T.border, T.border:Lerp(T.acc, 0.3), 0) or nil
+	local ConfirmBtn = single and makeBtn(confirmText, T.acc, T.accDark, 1) or makeBtn(confirmText, T.red, T.redDark, 1)
 
 	local closed = false
 	local function closeDialog()
@@ -1678,12 +2725,14 @@ function BulbGui:ConfirmationAction(config)
 		Overlay:Destroy()
 	end
 
-	CancelBtn.MouseButton1Click:Connect(function()
-		pcall(onCancel)
-		closeDialog()
-	end)
+	if CancelBtn then
+		CancelBtn.MouseButton1Click:Connect(function()
+			safe(onCancel)
+			closeDialog()
+		end)
+	end
 	ConfirmBtn.MouseButton1Click:Connect(function()
-		pcall(onConfirm)
+		safe(onConfirm)
 		closeDialog()
 	end)
 	Overlay.InputBegan:Connect(function(input)
@@ -1691,61 +2740,127 @@ function BulbGui:ConfirmationAction(config)
 			local mp = input.Position
 			local dp, ds = Dialog.AbsolutePosition, Dialog.AbsoluteSize
 			if mp.X < dp.X or mp.X > dp.X + ds.X or mp.Y < dp.Y or mp.Y > dp.Y + ds.Y then
-				pcall(onCancel)
+				safe(onCancel)
 				closeDialog()
 			end
 		end
 	end)
 end
 
-function BulbGui:CreateTab(nameOrConfig, iconId)
-	local config = {}
-	if typeof(nameOrConfig) == "table" then
-		config = nameOrConfig
-	else
-		config.Name = nameOrConfig or "Tab"
-		config.Icon = iconId or 4483362458
+local function resolveTab(target)
+	local tabs = BulbGui.Tabs
+	if type(tabs) ~= "table" then return nil end
+	if type(target) == "table" then
+		local e = rawget(target, "_entry")
+		if e then return e end
+		for _, t in ipairs(tabs) do
+			if t == target then return t end
+		end
+		target = rawget(target, "Name")
 	end
-	local name = config.Name or "Tab"
-	local icon = config.Icon or 4483362458
+	if type(target) == "string" then
+		local l = string.lower(target)
+		for _, t in ipairs(tabs) do
+			if string.lower(t.Name) == l then return t end
+		end
+	elseif type(target) == "number" then
+		return tabs[target]
+	end
+	return nil
+end
 
-	local page = buildPage(self.Pages, name, config.Description)
-	local entry = self:_registerNav(name, icon, page, #self.Tabs + 1)
-	entry.Content = page.Loose
-	table.insert(self.Tabs, entry)
+local function removeTab(entry)
+	if not entry or entry.Removed then return false end
+	entry.Removed = true
+	pcall(function() entry.Btn:Destroy() end)
+	pcall(function() entry.Page.Scroll:Destroy() end)
+	for i, tab in ipairs(BulbGui.Tabs or {}) do
+		if tab == entry then table.remove(BulbGui.Tabs, i) break end
+	end
+	for i, e in ipairs(BulbGui._entries or {}) do
+		if e == entry then table.remove(BulbGui._entries, i) break end
+	end
+	if BulbGui._lastTab and rawget(BulbGui._lastTab, "_entry") == entry then
+		BulbGui._lastTab = nil
+	end
+	if BulbGui._activeTab == entry then
+		BulbGui._activeTab = nil
+		BulbGui:_selectTab(BulbGui.Tabs[1] or BulbGui.SettingsEntry)
+	end
+	pcall(function() BulbGui:_applyLayout() end)
+	return true
+end
 
-	local held = false
-	local holdTimer = nil
-	local function requestDelete()
+function BulbGui:DeleteTab(target, confirm)
+	local entry = resolveTab(target)
+	if not entry then return false end
+	if confirm == true then
 		self:ConfirmationAction({
 			Title = "Delete Tab",
-			Message = "Delete tab '" .. name .. "'?",
+			Message = "Delete tab '" .. entry.Name .. "'?",
 			ConfirmText = "Delete",
 			CancelText = "Cancel",
 			OnConfirm = function()
-				entry.Btn:Destroy()
-				page.Scroll:Destroy()
-				for i, tab in ipairs(self.Tabs) do
-					if tab == entry then table.remove(self.Tabs, i) break end
+				if removeTab(entry) then
+					BulbGui:Notify({Title = "Tab Deleted", Content = "Tab '" .. entry.Name .. "' deleted", Duration = 2})
 				end
-				for i, e in ipairs(self._entries) do
-					if e == entry then table.remove(self._entries, i) break end
-				end
-				if self._activeTab == entry then
-					self._activeTab = nil
-					self:_selectTab(self.Tabs[1] or self.SettingsEntry)
-				end
-				self:Notify({Title = "Tab Deleted", Content = "Tab '" .. name .. "' deleted", Duration = 2})
 			end
 		})
+		return true
 	end
+	return removeTab(entry)
+end
+
+function BulbGui:GetTab(target)
+	local entry = resolveTab(target)
+	return entry and entry.Proxy or nil
+end
+
+function BulbGui:GetTabs()
+	local out = {}
+	for _, e in ipairs(self.Tabs or {}) do table.insert(out, e.Proxy or e) end
+	return out
+end
+
+function BulbGui:SelectTab(target)
+	local entry = resolveTab(target)
+	if not entry then return false end
+	self:_selectTab(entry)
+	return true
+end
+
+function BulbGui:EndSection(config)
+	local container = type(config) == "table" and config.Parent or nil
+	if typeof(container) ~= "Instance" then
+		container = self.TabContent
+		if typeof(container) ~= "Instance" and BulbGui._lastTab then container = BulbGui._lastTab.TabContent end
+	end
+	if container then currentBody[container] = nil end
+end
+
+local Impl = {}
+
+function Impl.CreateTab(self, cfg)
+	if not BulbGui.Pages or not BulbGui.Tabs then
+		error("call Init first")
+	end
+	local name = toStr(cfg.Name, "Tab")
+	local icon = cfg.Icon or 4483362458
+
+	local page = buildPage(BulbGui.Pages, name, cfg.Description and tostring(cfg.Description) or nil)
+	local entry = BulbGui:_registerNav(name, icon, page, #BulbGui.Tabs + 1)
+	entry.Content = page.Loose
+	table.insert(BulbGui.Tabs, entry)
+
+	local held = false
+	local holdTimer = nil
 
 	entry.Btn.MouseButton1Click:Connect(function()
 		if held then
 			held = false
 			return
 		end
-		self:_selectTab(entry)
+		BulbGui:_selectTab(entry)
 	end)
 	entry.Btn.InputBegan:Connect(function(input)
 		if input.UserInputType ~= Enum.UserInputType.MouseButton1
@@ -1754,7 +2869,7 @@ function BulbGui:CreateTab(nameOrConfig, iconId)
 		holdTimer = task.delay(0.8, function()
 			holdTimer = nil
 			held = true
-			requestDelete()
+			BulbGui:DeleteTab(entry, true)
 		end)
 	end)
 	entry.Btn.InputEnded:Connect(function(input)
@@ -1764,95 +2879,53 @@ function BulbGui:CreateTab(nameOrConfig, iconId)
 		end
 	end)
 
-	if config.Expanded == true or (self._activeTab == nil) then
-		self:_selectTab(entry)
+	if toBool(cfg.Expanded, false) or BulbGui._activeTab == nil then
+		BulbGui:_selectTab(entry)
 	end
-	self._rail = nil
-	self:_applyLayout()
+	BulbGui._rail = nil
+	BulbGui:_applyLayout()
 
-	return setmetatable({
+	local proxy = setmetatable({
 		Name = name,
 		TabContent = page.Loose,
 		ContentLayout = page.LooseLayout,
 		Frame = page.Scroll,
 		Body = page.Loose,
-		Select = function() self:_selectTab(entry) end,
-		Collapse = function() end,
-		Expand = function() self:_selectTab(entry) end,
-		Toggle = function() self:_selectTab(entry) end,
-		IsCollapsed = function() return self._activeTab ~= entry end,
+		_entry = entry,
+		Select = function() BulbGui:_selectTab(entry) end,
+		Delete = function(a, b) return BulbGui:DeleteTab(entry, a == true or b == true) end,
+		Destroy = function() return BulbGui:DeleteTab(entry, false) end,
+		Exists = function() return not entry.Removed end,
+		Collapse = noop,
+		Expand = function() BulbGui:_selectTab(entry) end,
+		Toggle = function() BulbGui:_selectTab(entry) end,
+		IsCollapsed = function() return BulbGui._activeTab ~= entry end,
 	}, {
-		__index = self
+		__index = BulbGui
 	})
+	entry.Proxy = proxy
+	BulbGui._lastTab = proxy
+	return proxy
 end
 
-function BulbGui:EndSection(config)
-	local container = (config and config.Parent) or self.TabContent
-	if container then currentBody[container] = nil end
-end
-
-function BulbGui:CreateSettingsSection(name)
-	if type(name) == "table" then
-		name.Parent = self.SettingsContent
-		return self:CreateSection(name)
-	end
-	return self:CreateSection({Name = name, Parent = self.SettingsContent})
-end
-
-function BulbGui:CreateSettingsToggle(config)
-	config.Parent = self.SettingsContent
-	return self:CreateToggle(config)
-end
-
-function BulbGui:CreateSettingsSlider(config)
-	config.Parent = self.SettingsContent
-	return self:CreateSlider(config)
-end
-
-function BulbGui:CreateSettingsDropdown(config)
-	config.Parent = self.SettingsContent
-	return self:CreateDropdown(config)
-end
-
-function BulbGui:CreateSettingsButton(config)
-	config.Parent = self.SettingsContent
-	return self:CreateButton(config)
-end
-
-function BulbGui:CreateSettingsParagraph(config)
-	config.Parent = self.SettingsContent
-	return self:CreateParagraph(config)
-end
-
-function BulbGui:CreateSettingsInput(config)
-	config.Parent = self.SettingsContent
-	return self:CreateInput(config)
-end
-
-function BulbGui:CreateSettingsKeybind(config)
-	config.Parent = self.SettingsContent
-	return self:CreateKeybind(config)
-end
-
-function BulbGui:CreateSection(config)
-	local isTable = type(config) == "table"
-	local text = (isTable and config.Name) or (type(config) == "string" and config) or "Section"
-	local description = isTable and config.Description or nil
-	local container = (isTable and config.Parent) or self.TabContent
-	local collapsed = false
-	if isTable then
-		if config.Collapsed ~= nil then
-			collapsed = config.Collapsed and true or false
-		elseif config.Expanded ~= nil then
-			collapsed = not config.Expanded
-		end
-	end
-
+function Impl.CreateSection(self, cfg)
+	local text = toStr(cfg.Name, "Section")
+	local description = cfg.Description and tostring(cfg.Description) or nil
+	local _, container = getParent(self, cfg)
+	if not container then return Null, Null end
 	local page = pageByLoose[container]
+	if not page then return Null, Null end
+	local collapsed = false
+	if cfg.Collapsed ~= nil then
+		collapsed = toBool(cfg.Collapsed, false)
+	elseif cfg.Expanded ~= nil then
+		collapsed = not toBool(cfg.Expanded, true)
+	end
+
 	local Root, card = buildCard(page, {
 		Text = text,
 		Description = description,
-		Icon = isTable and config.Icon or nil,
+		Icon = cfg.Icon,
 		Collapsed = collapsed,
 	})
 	currentBody[container] = card.Body
@@ -1862,23 +2935,29 @@ function BulbGui:CreateSection(config)
 		Body = card.Body,
 		Collapse = function() card.SetCollapsed(true) end,
 		Expand = function() card.SetCollapsed(false) end,
-		Toggle = function() card.SetCollapsed(not card.Weight or false) end,
-		IsCollapsed = function() return not card.Body.Visible end,
+		Toggle = function() card.SetCollapsed(not card.IsCollapsed()) end,
+		IsCollapsed = function() return card.IsCollapsed() end,
+		Destroy = function()
+			pcall(function() Root:Destroy() end)
+			page.Request()
+		end,
 	}
 end
 
-function BulbGui:CreateButton(config)
-	config = config or {}
-	local text = config.Name or "Button"
-	local callback = config.Callback or function() end
-	local onDelete = config.OnDelete or function() end
-	local deleteTitle = config.DeleteTitle or "Delete Button"
-	local deleteMessage = config.DeleteMessage or "Are you sure you want to delete button '" .. text .. "'?"
-	local deleteMode = config.DeleteMode or "none"
-	local interactText = config.Interact or "Execute"
+function Impl.CreateButton(self, cfg)
+	local text = toStr(cfg.Name, "Button")
+	local callback = toFn(cfg.Callback)
+	local hold = toFn(cfg.Hold)
+	local onDelete = toFn(cfg.OnDelete)
+	local deleteTitle = toStr(cfg.DeleteTitle, "Delete Button")
+	local deleteMessage = toStr(cfg.DeleteMessage, "Are you sure you want to delete button '" .. text .. "'?")
+	local deleteMode = toStr(cfg.DeleteMode, "none")
+	local interactText = toStr(cfg.Interact, "Execute")
+	local description = cfg.Description and tostring(cfg.Description) or nil
 
-	local parent = getParent(self, config)
-	local compact = not (config.Description and config.Description ~= "")
+	local parent = getParent(self, cfg)
+	if not parent then return Null end
+	local compact = not (description and description ~= "")
 	local holder, flow = parent, nil
 	if compact then
 		flow = getFlow(parent)
@@ -1897,7 +2976,9 @@ function BulbGui:CreateButton(config)
 		Size = UDim2.new(1, -(adjustedWidth + 28), 1, 0), Position = UDim2.new(0, 14, 0, 0), Text = text,
 		Font = F_M, TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "text")
-	addDescription(ButtonFrame, ButtonLabel, config.Description)
+	local nameEntry = trk(ButtonLabel, "Text", text)
+	local bDesc = addDescription(ButtonFrame, ButtonLabel, description)
+	fitRow(ButtonFrame, ButtonLabel, bDesc, ButtonFrame.Size.Y.Offset, 0)
 
 	local Btn = Instance.new("TextButton")
 	Btn.Size = UDim2.new(0, adjustedWidth, 0, 28)
@@ -1916,6 +2997,7 @@ function BulbGui:CreateButton(config)
 	local function applyMode(n)
 		if not compact then return end
 		stacked = n > 1
+		ButtonFrame:SetAttribute("Stacked", stacked)
 		if stacked then
 			ButtonFrame.Size = UDim2.new(1 / n, -(6 * (n - 1) / n), 0, 66)
 			ButtonLabel.Size = UDim2.new(1, -12, 0, 18)
@@ -1938,6 +3020,8 @@ function BulbGui:CreateButton(config)
 		flow.Add(ButtonFrame, math.max(measure(text, 13, F_M), measure(interactText, 12, F_B) + 4), applyMode)
 	end
 
+	local holdState = attachHold(Btn, hold, toNum(cfg.HoldDuration, 0.6))
+
 	Btn.MouseEnter:Connect(function() smoothTween(Btn, {BackgroundColor3 = T.accDark}, 0.12) end)
 	Btn.MouseLeave:Connect(function() smoothTween(Btn, {BackgroundColor3 = T.acc}, 0.12) end)
 	Btn.MouseButton1Down:Connect(function()
@@ -1947,34 +3031,40 @@ function BulbGui:CreateButton(config)
 		if not stacked then smoothTween(Btn, {Size = UDim2.new(0, adjustedWidth, 0, 28)}, 0.12) end
 	end)
 	Btn.MouseButton1Click:Connect(function()
-		if deleteMode == "none" then
-			pcall(callback)
-		elseif deleteMode == "instant" then
-			pcall(onDelete)
+		if holdState.fired then
+			holdState.fired = false
+			return
+		end
+		if deleteMode == "instant" then
+			safe(onDelete)
 			ButtonFrame:Destroy()
 		elseif deleteMode == "confirm" then
-			self:ConfirmationAction({
+			BulbGui:ConfirmationAction({
 				Title = deleteTitle,
 				Message = deleteMessage,
-				ConfirmText = config.ConfirmText or "Delete",
+				ConfirmText = toStr(cfg.ConfirmText, "Delete"),
 				CancelText = "Cancel",
 				OnConfirm = function()
-					pcall(onDelete)
+					safe(onDelete)
 					ButtonFrame:Destroy()
 				end
 			})
+		else
+			safe(callback)
 		end
 	end)
 
 	reg(parent, ButtonFrame, text)
-	return {
+	return finish({
 		Frame = ButtonFrame,
 		Button = Btn,
 		Label = ButtonLabel,
 		Set = function(_, property, value)
 			if property == "Name" then
-				ButtonLabel.Text = value
+				nameEntry.orig = tostring(value)
+				applyEntry(nameEntry)
 			elseif property == "Interact" then
+				value = tostring(value)
 				Btn.Text = value
 				local aw = measureBtn(value)
 				adjustedWidth = aw
@@ -1986,22 +3076,25 @@ function BulbGui:CreateButton(config)
 					}, 0.25)
 				end
 			elseif property == "Visible" then
-				ButtonFrame.Visible = value
+				ButtonFrame.Visible = value and true or false
 			elseif property == "Callback" then
-				callback = value
+				callback = toFn(value)
+			elseif property == "Hold" then
+				hold = toFn(value)
 			end
 		end
-	}
+	}, ButtonFrame)
 end
 
-function BulbGui:CreateParagraph(config)
-	config = config or {}
-	local title = config.Title or "Paragraph"
-	local content = config.Content
-	local icon = config.Icon or nil
-	local copyable = config.Copyable or false
+function Impl.CreateParagraph(self, cfg)
+	local title = toStr(cfg.Title, "Paragraph")
+	local content = cfg.Content ~= nil and tostring(cfg.Content) or nil
+	local icon = cfg.Icon or nil
+	local copyable = toBool(cfg.Copyable, false)
+	local noTranslate = toBool(cfg.NoTranslate, false)
 
-	local parent = getParent(self, config)
+	local parent = getParent(self, cfg)
+	if not parent then return Null, Null, Null, Null end
 	flowOf[parent] = nil
 	local ParaFrame = Instance.new("Frame")
 	ParaFrame.Size = UDim2.new(1, 0, 0, 0)
@@ -2052,8 +3145,10 @@ function BulbGui:CreateParagraph(config)
 		Size = UDim2.new(1, icon and -22 or 0, 0, 20), Text = title, Font = F_B, TextSize = 14,
 		TextXAlignment = LEFT, LayoutOrder = 2,
 	}, "acc")
+	local titleEntry = trk(TitleLabel, "Text", title)
 
 	local ContentLabel
+	local contentEntry
 	local function buildContentLabel(text)
 		if copyable then
 			ContentLabel = Instance.new("TextBox")
@@ -2075,6 +3170,9 @@ function BulbGui:CreateParagraph(config)
 		ContentLabel.TextWrapped = true
 		ContentLabel.LayoutOrder = 3
 		ContentLabel.Parent = ParaFrame
+		if not noTranslate then
+			contentEntry = trk(ContentLabel, "Text", text)
+		end
 	end
 	if content and content ~= "" then
 		buildContentLabel(content)
@@ -2083,7 +3181,8 @@ function BulbGui:CreateParagraph(config)
 	local controller = {}
 	function controller:Set(newTitle, newContent)
 		if newTitle ~= nil then
-			TitleLabel.Text = tostring(newTitle)
+			titleEntry.orig = tostring(newTitle)
+			applyEntry(titleEntry)
 		end
 		if newContent ~= nil then
 			newContent = tostring(newContent)
@@ -2091,9 +3190,15 @@ function BulbGui:CreateParagraph(config)
 				if ContentLabel then
 					ContentLabel:Destroy()
 					ContentLabel = nil
+					contentEntry = nil
 				end
 			elseif ContentLabel then
-				ContentLabel.Text = newContent
+				if contentEntry then
+					contentEntry.orig = newContent
+					applyEntry(contentEntry)
+				else
+					ContentLabel.Text = newContent
+				end
 			else
 				buildContentLabel(newContent)
 			end
@@ -2110,38 +3215,40 @@ function BulbGui:CreateParagraph(config)
 	end
 	controller.Frame = ParaFrame
 	controller.TitleLabel = TitleLabel
+	finish(controller, ParaFrame)
 
 	reg(parent, ParaFrame, title)
 	return ParaFrame, TitleLabel, ContentLabel, controller
 end
 
-function BulbGui:CreateInput(config)
-	config = config or {}
-	local text = config.Name or "Input"
-	local placeholder = config.PlaceholderText or "Enter text..."
-	local default = config.CurrentValue or config.Default or ""
-	local callback = config.Callback or function() end
-	local flag = config.Flag
-	local removeTextAfterFocusLost = config.RemoveTextAfterFocusLost or false
-	local currentValue = default
-	if flag and self._savedFlags and self._savedFlags[flag] ~= nil then
-		currentValue = self._savedFlags[flag]
+function Impl.CreateInput(self, cfg)
+	local text = toStr(cfg.Name, "Input")
+	local placeholder = toStr(cfg.PlaceholderText, "Enter text...")
+	local callback = toFn(cfg.Callback)
+	local flag = cfg.Flag
+	local removeTextAfterFocusLost = toBool(cfg.RemoveTextAfterFocusLost, false)
+	local currentValue = toStr(cfg.CurrentValue, "")
+	if flag and BulbGui._savedFlags and BulbGui._savedFlags[flag] ~= nil then
+		currentValue = tostring(BulbGui._savedFlags[flag])
 	end
 
-	local parent = getParent(self, config)
+	local parent = getParent(self, cfg)
+	if not parent then return Null end
 	flowOf[parent] = nil
 	local InputFrame = makeRow(parent, 40)
 	local InputLabel = label(InputFrame, {
 		Size = UDim2.new(0.35, 0, 1, 0), Position = UDim2.new(0, 14, 0, 0), Text = text, Font = F_M,
 		TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "text")
-	addDescription(InputFrame, InputLabel, config.Description)
+	trk(InputLabel, "Text", text)
+	local iDesc = addDescription(InputFrame, InputLabel, cfg.Description and tostring(cfg.Description) or nil)
+	fitRow(InputFrame, InputLabel, iDesc, InputFrame.Size.Y.Offset, 0)
 
 	local InputBox = Instance.new("TextBox")
 	InputBox.Size = UDim2.new(0.6, -12, 0, 28)
 	InputBox.Position = UDim2.new(0.4, 0, 0.5, 0)
 	InputBox.AnchorPoint = Vector2.new(0, 0.5)
-	InputBox.Text = tostring(currentValue)
+	InputBox.Text = currentValue
 	InputBox.PlaceholderText = placeholder
 	InputBox.Font = F_R
 	InputBox.TextSize = 12
@@ -2163,9 +3270,8 @@ function BulbGui:CreateInput(config)
 	local function saveValue(value)
 		currentValue = value
 		if flag then
-			if not self._savedFlags then self._savedFlags = {} end
-			self._savedFlags[flag] = value
-			if self._saveConfig then pcall(function() self:_saveConfig() end) end
+			BulbGui._savedFlags[flag] = value
+			if BulbGui._saveConfig then pcall(function() BulbGui:_saveConfig() end) end
 		end
 	end
 
@@ -2176,7 +3282,7 @@ function BulbGui:CreateInput(config)
 		smoothTween(IStroke, {Color = T.border})
 		local inputValue = InputBox.Text
 		saveValue(inputValue)
-		pcall(callback, inputValue)
+		safe(callback, inputValue)
 		if removeTextAfterFocusLost then
 			InputBox.Text = ""
 		end
@@ -2185,38 +3291,40 @@ function BulbGui:CreateInput(config)
 		InputBox:GetPropertyChangedSignal("Text"):Connect(function()
 			local inputValue = InputBox.Text
 			saveValue(inputValue)
-			pcall(callback, inputValue)
+			safe(callback, inputValue)
 		end)
 	end
 
 	reg(parent, InputFrame, text)
-	return {
+	return finish({
 		Frame = InputFrame,
 		Box = InputBox,
 		Label = InputLabel,
 		Set = function(_, newValue)
 			InputBox.Text = tostring(newValue)
-			saveValue(newValue)
-			pcall(callback, newValue)
+			saveValue(tostring(newValue))
+			safe(callback, tostring(newValue))
 		end,
 		Get = function()
 			return currentValue
 		end
-	}
+	}, InputFrame)
 end
 
-function BulbGui:CreateToggle(config)
-	config = config or {}
-	local text = config.Name or "Toggle"
-	local flag = config.Flag
-	local callback = config.Callback or function() end
-	local current = config.CurrentValue or false
-	if flag and self._savedFlags and self._savedFlags[flag] ~= nil then
-		current = self._savedFlags[flag]
+function Impl.CreateToggle(self, cfg)
+	local text = toStr(cfg.Name, "Toggle")
+	local flag = cfg.Flag
+	local callback = toFn(cfg.Callback)
+	local hold = toFn(cfg.Hold)
+	local current = toBool(cfg.CurrentValue, false)
+	if flag and BulbGui._savedFlags and BulbGui._savedFlags[flag] ~= nil then
+		current = toBool(BulbGui._savedFlags[flag], current)
 	end
+	local description = cfg.Description and tostring(cfg.Description) or nil
 
-	local parent = getParent(self, config)
-	local compact = not (config.Description and config.Description ~= "")
+	local parent = getParent(self, cfg)
+	if not parent then return Null end
+	local compact = not (description and description ~= "")
 	local holder, flow = parent, nil
 	if compact then
 		flow = getFlow(parent)
@@ -2230,7 +3338,9 @@ function BulbGui:CreateToggle(config)
 		Size = UDim2.new(1, -72, 1, 0), Position = UDim2.new(0, 14, 0, 0), Text = text, Font = F_M,
 		TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, function() return current and T.text or T.dim end)
-	addDescription(ToggleFrame, ToggleLabel, config.Description)
+	trk(ToggleLabel, "Text", text)
+	local tDesc = addDescription(ToggleFrame, ToggleLabel, description)
+	fitRow(ToggleFrame, ToggleLabel, tDesc, ToggleFrame.Size.Y.Offset, 0)
 
 	local ToggleBtn = Instance.new("TextButton")
 	ToggleBtn.Size = UDim2.new(0, 38, 0, 20)
@@ -2254,6 +3364,7 @@ function BulbGui:CreateToggle(config)
 
 	local function applyMode(n)
 		if not compact then return end
+		ToggleFrame:SetAttribute("Stacked", n > 1)
 		if n > 1 then
 			ToggleFrame.Size = UDim2.new(1 / n, -(6 * (n - 1) / n), 0, 58)
 			ToggleLabel.Size = UDim2.new(1, -12, 0, 18)
@@ -2273,6 +3384,7 @@ function BulbGui:CreateToggle(config)
 	if flow then flow.Add(ToggleFrame, measure(text, 13, F_M), applyMode) end
 
 	local function setState(state)
+		state = state and true or false
 		current = state
 		smoothTween(ToggleBtn, {BackgroundColor3 = state and T.acc or T.border}, 0.2)
 		smoothTween(Circle, {
@@ -2281,14 +3393,18 @@ function BulbGui:CreateToggle(config)
 		}, 0.2)
 		smoothTween(ToggleLabel, {TextColor3 = state and T.text or T.dim}, 0.2)
 		if flag then
-			if not self._savedFlags then self._savedFlags = {} end
-			self._savedFlags[flag] = current
-			if self._saveConfig then pcall(function() self:_saveConfig() end) end
+			BulbGui._savedFlags[flag] = current
+			if BulbGui._saveConfig then pcall(function() BulbGui:_saveConfig() end) end
 		end
-		pcall(callback, current)
+		safe(callback, current)
 	end
 
+	local holdState = attachHold(ToggleBtn, hold, toNum(cfg.HoldDuration, 0.6))
 	ToggleBtn.MouseButton1Click:Connect(function()
+		if holdState.fired then
+			holdState.fired = false
+			return
+		end
 		setState(not current)
 	end)
 	if current then
@@ -2296,37 +3412,48 @@ function BulbGui:CreateToggle(config)
 	end
 
 	reg(parent, ToggleFrame, text)
-	return {
+	return finish({
 		Frame = ToggleFrame,
 		Button = ToggleBtn,
 		Label = ToggleLabel,
 		State = function() return current end,
-		Set = setState
-	}
+		Set = function(_, v)
+			if type(_) == "boolean" and v == nil then v = _ end
+			setState(toBool(v, false))
+		end,
+		SetCallback = function(_, f) callback = toFn(f) end,
+		SetHold = function(_, f) hold = toFn(f) end,
+	}, ToggleFrame)
 end
 
-function BulbGui:CreateSlider(config)
-	config = config or {}
-	local text = config.Name or "Slider"
-	local min, max = (config.Range and config.Range[1]) or 0, (config.Range and config.Range[2]) or 100
-	local increment = config.Increment or 1
-	local default = config.CurrentValue or min
-	local callback = config.Callback or function() end
-	local suffix = config.Suffix or ""
-	local flag = config.Flag
-	local value = default
-	if flag and self._savedFlags and self._savedFlags[flag] ~= nil then
-		value = self._savedFlags[flag]
+function Impl.CreateSlider(self, cfg)
+	local text = toStr(cfg.Name, "Slider")
+	local range = type(cfg.Range) == "table" and cfg.Range or {}
+	local min = toNum(range[1], toNum(cfg.Min, 0))
+	local max = toNum(range[2], toNum(cfg.Max, 100))
+	if max <= min then max = min + 1 end
+	local increment = toNum(cfg.Increment, 1)
+	if increment <= 0 then increment = 1 end
+	local callback = toFn(cfg.Callback)
+	local suffix = toStr(cfg.Suffix, "")
+	local flag = cfg.Flag
+	local value = toNum(cfg.CurrentValue, min)
+	if flag and BulbGui._savedFlags and BulbGui._savedFlags[flag] ~= nil then
+		value = toNum(BulbGui._savedFlags[flag], value)
 	end
+	value = math.clamp(value, min, max)
 
-	local parent = getParent(self, config)
+	local parent = getParent(self, cfg)
+	if not parent then return Null end
 	flowOf[parent] = nil
 	local SliderFrame = makeRow(parent, 54)
 	local SliderLabel = label(SliderFrame, {
 		Size = UDim2.new(1, -92, 0, 20), Position = UDim2.new(0, 14, 0, 6), Text = text, Font = F_M,
 		TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "text")
-	addDescription(SliderFrame, SliderLabel, config.Description)
+	trk(SliderLabel, "Text", text)
+	local sDesc = addDescription(SliderFrame, SliderLabel, cfg.Description and tostring(cfg.Description) or nil)
+	fitRow(SliderFrame, SliderLabel, sDesc, SliderFrame.Size.Y.Offset, 28)
 
 	local ValueBox = Instance.new("TextBox")
 	ValueBox.Size = UDim2.new(0, 66, 0, 22)
@@ -2385,18 +3512,18 @@ function BulbGui:CreateSlider(config)
 		SliderButton.Position = UDim2.new(percent, 0, 0.5, 0)
 		ValueBox.Text = fmt(value) .. suffix
 		if flag then
-			if not self._savedFlags then self._savedFlags = {} end
-			self._savedFlags[flag] = value
-			if self._saveConfig then pcall(function() self:_saveConfig() end) end
+			BulbGui._savedFlags[flag] = value
+			if BulbGui._saveConfig then pcall(function() BulbGui:_saveConfig() end) end
 		end
 		if not skipCallback then
-			pcall(callback, value)
+			safe(callback, value)
 		end
 	end
 
 	local function updateFromX(x)
-		local relativeX = x - SliderBg.AbsolutePosition.X
-		local percent = math.clamp(relativeX / SliderBg.AbsoluteSize.X, 0, 1)
+		local w = SliderBg.AbsoluteSize.X
+		if w <= 0 then return end
+		local percent = math.clamp((x - SliderBg.AbsolutePosition.X) / w, 0, 1)
 		updateValue(min + (max - min) * percent)
 	end
 
@@ -2413,7 +3540,7 @@ function BulbGui:CreateSlider(config)
 			end)
 		end
 	end)
-	UIS.InputChanged:Connect(function(input)
+	BulbGui:_conn(UIS.InputChanged, function(input)
 		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			updateFromX(input.Position.X)
 		end
@@ -2434,25 +3561,32 @@ function BulbGui:CreateSlider(config)
 	updateValue(value, false)
 
 	reg(parent, SliderFrame, text)
-	return {
+	return finish({
 		Frame = SliderFrame,
+		Get = function() return value end,
 		Set = function(_, newValue)
-			updateValue(newValue, true)
+			updateValue(toNum(newValue, value), true)
 		end
-	}
+	}, SliderFrame)
 end
 
-function BulbGui:CreateDropdown(config)
-	config = config or {}
-	local text = config.Name or "Dropdown"
-	local options = config.Options or {"Option 1", "Option 2"}
-	local currentOption = config.CurrentOption or options[1]
-	local multipleOptions = config.MultipleOptions or false
-	local callback = config.Callback or function() end
-	local flag = config.Flag
+function Impl.CreateDropdown(self, cfg)
+	local text = toStr(cfg.Name, "Dropdown")
+	local options = {}
+	if type(cfg.Options) == "table" then
+		for _, o in ipairs(cfg.Options) do table.insert(options, tostring(o)) end
+	end
+	if #options == 0 then options = {"Option 1", "Option 2"} end
+	local multipleOptions = toBool(cfg.MultipleOptions, false)
+	local callback = toFn(cfg.Callback)
+	local flag = cfg.Flag
+	local currentOption = cfg.CurrentOption
+	if currentOption == nil then currentOption = cfg.CurrentValue end
+	if type(currentOption) == "table" then currentOption = currentOption[1] end
+	currentOption = currentOption ~= nil and tostring(currentOption) or options[1]
 	local current = multipleOptions and {} or currentOption
-	if flag and self._savedFlags and self._savedFlags[flag] ~= nil then
-		current = self._savedFlags[flag]
+	if flag and BulbGui._savedFlags and BulbGui._savedFlags[flag] ~= nil then
+		current = BulbGui._savedFlags[flag]
 	end
 	if multipleOptions then
 		if type(current) ~= "table" then
@@ -2461,8 +3595,10 @@ function BulbGui:CreateDropdown(config)
 	elseif type(current) == "table" then
 		current = current[1]
 	end
+	if not multipleOptions and type(current) ~= "string" then current = options[1] end
 
-	local parent = getParent(self, config)
+	local parent = getParent(self, cfg)
+	if not parent then return Null end
 	flowOf[parent] = nil
 	local Wrap = Instance.new("Frame")
 	Wrap.Size = UDim2.new(1, 0, 0, 0)
@@ -2481,7 +3617,9 @@ function BulbGui:CreateDropdown(config)
 		Size = UDim2.new(0.42, -14, 1, 0), Position = UDim2.new(0, 14, 0, 0), Text = text, Font = F_M,
 		TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "text")
-	addDescription(DropdownFrame, Label, config.Description)
+	trk(Label, "Text", text)
+	local dDesc = addDescription(DropdownFrame, Label, cfg.Description and tostring(cfg.Description) or nil)
+	fitRow(DropdownFrame, Label, dDesc, DropdownFrame.Size.Y.Offset, 0)
 
 	local DropBtn = Instance.new("TextButton")
 	DropBtn.Size = UDim2.new(0.55, -10, 0, 28)
@@ -2535,9 +3673,8 @@ function BulbGui:CreateDropdown(config)
 
 	local function saveFlag()
 		if flag then
-			if not self._savedFlags then self._savedFlags = {} end
-			self._savedFlags[flag] = current
-			if self._saveConfig then pcall(function() self:_saveConfig() end) end
+			BulbGui._savedFlags[flag] = current
+			if BulbGui._saveConfig then pcall(function() BulbGui:_saveConfig() end) end
 		end
 	end
 
@@ -2572,13 +3709,13 @@ function BulbGui:CreateDropdown(config)
 			if current[opt] then current[opt] = nil else current[opt] = true end
 			updateDisplay()
 			saveFlag()
-			pcall(callback, current)
+			safe(callback, current)
 		else
 			current = opt
 			updateDisplay()
 			setExpanded(false)
 			saveFlag()
-			pcall(callback, current)
+			safe(callback, current)
 		end
 	end
 
@@ -2630,7 +3767,7 @@ function BulbGui:CreateDropdown(config)
 	updateDisplay()
 
 	reg(parent, Wrap, text)
-	return {
+	return finish({
 		Frame = Wrap,
 		Button = DropBtn,
 		Label = Label,
@@ -2639,12 +3776,12 @@ function BulbGui:CreateDropdown(config)
 			if multipleOptions then
 				if type(value) == "table" then
 					current = value
-				else
-					selectOption(value)
+				elseif value ~= nil then
+					selectOption(tostring(value))
 				end
 			else
-				if table.find(options, value) then
-					current = value
+				if value ~= nil and table.find(options, tostring(value)) then
+					current = tostring(value)
 				end
 			end
 			updateDisplay()
@@ -2652,14 +3789,16 @@ function BulbGui:CreateDropdown(config)
 			for k, btnData in pairs(optionButtons) do
 				btnData.refresh(isSel(k))
 			end
-			pcall(callback, current)
+			safe(callback, current)
 		end,
 		Add = function(_, newOption)
+			newOption = tostring(newOption)
 			if table.find(options, newOption) then return end
 			table.insert(options, newOption)
 			createOptionButton(newOption)
 		end,
 		Remove = function(_, optionToRemove)
+			optionToRemove = tostring(optionToRemove)
 			local index = table.find(options, optionToRemove)
 			if not index then return end
 			table.remove(options, index)
@@ -2692,7 +3831,10 @@ function BulbGui:CreateDropdown(config)
 				btnData.button:Destroy()
 			end
 			optionButtons = {}
-			options = newOptions or options
+			if type(newOptions) == "table" then
+				options = {}
+				for _, o in ipairs(newOptions) do table.insert(options, tostring(o)) end
+			end
 			if multipleOptions then
 				if not keepCurrent then current = {} end
 			else
@@ -2706,29 +3848,38 @@ function BulbGui:CreateDropdown(config)
 			updateDisplay()
 			saveFlag()
 		end
-	}
+	}, Wrap)
 end
 
-function BulbGui:CreateKeybind(config)
-	config = config or {}
-	local text = config.Name or "Keybind"
-	local currentKey = config.CurrentKeybind or Enum.KeyCode.F
-	local holdToInteract = config.HoldToInteract or false
-	local callback = config.Callback or function() end
-	local flag = config.Flag
-	if flag and self._savedFlags and type(self._savedFlags[flag]) == "string" then
-		local ok, saved = pcall(function() return Enum.KeyCode[self._savedFlags[flag]] end)
+function Impl.CreateKeybind(self, cfg)
+	local text = toStr(cfg.Name, "Keybind")
+	local currentKey = Enum.KeyCode.F
+	local requested = cfg.CurrentKeybind
+	if typeof(requested) == "EnumItem" and requested.EnumType == Enum.KeyCode then
+		currentKey = requested
+	elseif type(requested) == "string" then
+		local ok, k = pcall(function() return Enum.KeyCode[requested] end)
+		if ok and k then currentKey = k end
+	end
+	local holdToInteract = toBool(cfg.HoldToInteract, false)
+	local callback = toFn(cfg.Callback)
+	local flag = cfg.Flag
+	if flag and BulbGui._savedFlags and type(BulbGui._savedFlags[flag]) == "string" then
+		local ok, saved = pcall(function() return Enum.KeyCode[BulbGui._savedFlags[flag]] end)
 		if ok and saved then currentKey = saved end
 	end
 
-	local parent = getParent(self, config)
+	local parent = getParent(self, cfg)
+	if not parent then return Null end
 	flowOf[parent] = nil
 	local KeyFrame = makeRow(parent, 40)
 	local KeyLabel = label(KeyFrame, {
 		Size = UDim2.new(1, -118, 1, 0), Position = UDim2.new(0, 14, 0, 0), Text = text, Font = F_M,
 		TextSize = 13, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, "text")
-	addDescription(KeyFrame, KeyLabel, config.Description)
+	trk(KeyLabel, "Text", text)
+	local kDesc = addDescription(KeyFrame, KeyLabel, cfg.Description and tostring(cfg.Description) or nil)
+	fitRow(KeyFrame, KeyLabel, kDesc, KeyFrame.Size.Y.Offset, 0)
 
 	local waitingForKey = false
 	local KeyButton = Instance.new("TextButton")
@@ -2747,14 +3898,14 @@ function BulbGui:CreateKeybind(config)
 	stroke(KeyButton, "accBorder", 1)
 
 	local function setKey(newKey)
+		if typeof(newKey) ~= "EnumItem" then return end
 		currentKey = newKey
 		waitingForKey = false
 		KeyButton.Text = "[" .. newKey.Name .. "]"
 		smoothTween(KeyButton, {BackgroundColor3 = T.soft, TextColor3 = T.acc}, 0.15)
 		if flag then
-			if not self._savedFlags then self._savedFlags = {} end
-			self._savedFlags[flag] = newKey.Name
-			if self._saveConfig then pcall(function() self:_saveConfig() end) end
+			BulbGui._savedFlags[flag] = newKey.Name
+			if BulbGui._saveConfig then pcall(function() BulbGui:_saveConfig() end) end
 		end
 	end
 
@@ -2779,32 +3930,115 @@ function BulbGui:CreateKeybind(config)
 	end)
 
 	if holdToInteract then
-		UIS.InputBegan:Connect(function(input, gpe)
-			if not gpe and not waitingForKey and input.KeyCode == currentKey then
-				pcall(callback, true)
+		BulbGui:_conn(UIS.InputBegan, function(input, gpe)
+			if KeyFrame:IsDescendantOf(game) and not gpe and not waitingForKey and input.KeyCode == currentKey then
+				safe(callback, true)
 			end
 		end)
-		UIS.InputEnded:Connect(function(input)
-			if not waitingForKey and input.KeyCode == currentKey then
-				pcall(callback, false)
+		BulbGui:_conn(UIS.InputEnded, function(input)
+			if KeyFrame:IsDescendantOf(game) and not waitingForKey and input.KeyCode == currentKey then
+				safe(callback, false)
 			end
 		end)
 	else
-		UIS.InputBegan:Connect(function(input, gpe)
-			if not gpe and not waitingForKey and input.KeyCode == currentKey then
-				pcall(callback)
+		BulbGui:_conn(UIS.InputBegan, function(input, gpe)
+			if KeyFrame:IsDescendantOf(game) and not gpe and not waitingForKey and input.KeyCode == currentKey then
+				safe(callback)
 			end
 		end)
 	end
 
 	reg(parent, KeyFrame, text)
-	return {
+	return finish({
 		Frame = KeyFrame,
 		Button = KeyButton,
 		Label = KeyLabel,
 		Key = function() return currentKey end,
-		Set = setKey
-	}
+		Set = function(_, k) setKey(k) end
+	}, KeyFrame)
 end
+
+local KINDS = {
+	CreateTab = "tab",
+	CreateSection = "section",
+	CreateButton = "button",
+	CreateToggle = "toggle",
+	CreateSlider = "slider",
+	CreateDropdown = "dropdown",
+	CreateInput = "input",
+	CreateKeybind = "keybind",
+	CreateParagraph = "paragraph",
+	CreateLabel = "paragraph",
+	CreateText = "paragraph",
+}
+
+local IMPL_OF = {
+	CreateLabel = "CreateParagraph",
+	CreateText = "CreateParagraph",
+}
+
+for name, kind in pairs(KINDS) do
+	BulbGui[name] = method(name, Impl[IMPL_OF[name] or name], kind)
+end
+
+local SETTINGS = {
+	Section = "CreateSection",
+	Toggle = "CreateToggle",
+	Slider = "CreateSlider",
+	Dropdown = "CreateDropdown",
+	Button = "CreateButton",
+	Paragraph = "CreateParagraph",
+	Input = "CreateInput",
+	Keybind = "CreateKeybind",
+}
+
+for suffix, base in pairs(SETTINGS) do
+	local full = "CreateSettings" .. suffix
+	BulbGui[full] = method(full, function(self, cfg)
+		cfg.Parent = BulbGui.SettingsContent
+		return Impl[base](self, cfg)
+	end, KINDS[base])
+end
+
+BulbGui.Init = method("Init", BulbGui.Init, nil)
+BulbGui.Notify = method("Notify", BulbGui.Notify, "notify", {nil})
+BulbGui.ConfirmationAction = method("ConfirmationAction", BulbGui.ConfirmationAction, "confirm", {nil})
+BulbGui.DeleteTab = method("DeleteTab", BulbGui.DeleteTab, nil, {false})
+BulbGui.GetTab = method("GetTab", BulbGui.GetTab, nil, {nil})
+BulbGui.GetTabs = method("GetTabs", BulbGui.GetTabs, nil, {{}})
+BulbGui.SelectTab = method("SelectTab", BulbGui.SelectTab, nil, {false})
+BulbGui.EndSection = method("EndSection", BulbGui.EndSection, nil, {nil})
+BulbGui.SetTheme = method("SetTheme", BulbGui.SetTheme, nil, {nil})
+BulbGui.SetLanguage = method("SetLanguage", BulbGui.SetLanguage, nil, {false})
+BulbGui.GetLanguage = method("GetLanguage", BulbGui.GetLanguage, nil, {DEFAULT_LANG})
+BulbGui.Show = method("Show", BulbGui.Show, nil, {nil})
+BulbGui.Hide = method("Hide", BulbGui.Hide, nil, {nil})
+BulbGui.ToggleUI = method("ToggleUI", BulbGui.ToggleUI, nil, {nil})
+BulbGui.IsVisible = method("IsVisible", BulbGui.IsVisible, nil, {false})
+BulbGui.GetStats = method("GetStats", BulbGui.GetStats, nil, {0})
+BulbGui.Destroy = method("Destroy", BulbGui.Destroy, nil, {nil})
+BulbGui.GetFlag = method("GetFlag", BulbGui.GetFlag, nil, {nil})
+BulbGui.SetFlag = method("SetFlag", BulbGui.SetFlag, nil, {false})
+BulbGui.GetVersion = method("GetVersion", BulbGui.GetVersion, nil, {GUI_VERSION})
+
+local methodLower = {}
+for k, v in pairs(BulbGui) do
+	if type(k) == "string" and type(v) == "function" then
+		methodLower[string.lower(k)] = v
+	end
+end
+
+setmetatable(BulbGui, {
+	__index = function(_, k)
+		if type(k) ~= "string" then return nil end
+		local m = methodLower[string.lower(k)]
+		if m then return m end
+		local l = string.lower(k)
+		if string.sub(l, 1, 6) == "create" or string.sub(l, 1, 3) == "add" then
+			return function() return Null, Null, Null, Null end
+		end
+		return nil
+	end
+})
 
 return BulbGui
