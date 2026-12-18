@@ -32,8 +32,6 @@ for _, fname in ipairs({
 	FUNC_VERSION[fname] = 6
 end
 
-
--- palet aktif (diisi ulang oleh style yang sedang dipakai)
 local T = {}
 local function resetT(t0)
 	for k in pairs(T) do T[k] = nil end
@@ -50,14 +48,9 @@ end
 
 
 local setPaletteHook = function() end
-
--- objek style yang sedang aktif (diset oleh Hub:Init)
 local BulbGui = nil
-
 local LEFT = Enum.TextXAlignment.Left
-
 local function noop() end
-
 local Null = setmetatable({}, {
 	__index = function() return function() return nil end end,
 	__call = function() return nil end,
@@ -823,10 +816,6 @@ local function getParent(self, config)
 	return container, container
 end
 
--- ============================================================
--- PARAGRAF STATISTIK (dari BulbGui) — satu implementasi untuk semua style.
--- S = adaptor style: warna (K), font, sudut, penempatan di halaman/section.
--- ============================================================
 local function makeParagraph(S)
 	local K = S.K
 	local F_B, F_M, F_R, F_C = S.F_B, S.F_M, S.F_R, S.F_C
@@ -859,13 +848,9 @@ local function makeParagraph(S)
 		return (tostring(s):match("^%s*(.-)%s*$"))
 	end
 
-	-- kunci pembanding: "AutoSpin" == "Auto Spin" == "auto_spin"
-
 	function Stat.norm(k)
 		return (string.lower(tostring(k)):gsub("[%s_%-]+", ""))
 	end
-
-	-- "AutoSpinFilter" -> "Auto Spin Filter"; kunci yang sudah ada spasi dibiarkan
 
 	function Stat.prettyKey(k)
 		k = Stat.trim(k)
@@ -876,8 +861,6 @@ local function makeParagraph(S)
 		k = k:gsub("(%a)(%d)", "%1 %2")
 		return k:sub(1, 1):upper() .. k:sub(2)
 	end
-
-	-- "BakeBrain" -> "Bake", "Brain" ; "PotN_Cash" -> "Pot N", "Cash" ; "TBZ_LoadDone" -> "TBZ", "LoadDone"
 
 	function Stat.groupInfo(rawKey)
 		local part, rest = rawKey:match("^([^_]+)_(.+)$")
@@ -896,8 +879,6 @@ local function makeParagraph(S)
 		local out = intStr:reverse():gsub("(%d%d%d)", "%1,"):reverse()
 		return (out:gsub("^,", ""))
 	end
-
-	-- 2484.32 -> "2,484.32" ; 57046181542569.19 -> "57.05T" (exact = true -> tanpa singkatan)
 
 	function Stat.formatNumber(n, exact)
 		if n ~= n or n == math.huge or n == -math.huge then return tostring(n) end
@@ -921,8 +902,6 @@ local function makeParagraph(S)
 		end
 		return sign .. Stat.commas(ip)
 	end
-
-	-- "3,940" / "$1,234.50" = angka ber-pemisah ribuan (bukan daftar)
 
 	function Stat.isThousands(s)
 		local body = s:match("^[%-%+]?%$?%s*([%d,%.]+)$")
@@ -959,8 +938,6 @@ local function makeParagraph(S)
 		return out
 	end
 
-	-- ringkasan satu elemen JSON untuk chip: angka diformat, array "[3]", objek "{5}", teks panjang dipotong
-
 	function Stat.summary(v)
 		local t = type(v)
 		if t == "table" then
@@ -974,8 +951,6 @@ local function makeParagraph(S)
 		if #s > 18 then s = s:sub(1, 16) .. ".." end
 		return s
 	end
-
-	-- array -> chip per elemen ; objek -> chip "key: ringkasan" (maks 24 + "+N")
 
 	function Stat.chipsFromValue(v, limit)
 		limit = limit or 24
@@ -1050,8 +1025,6 @@ local function makeParagraph(S)
 		spec.empty = true
 	end
 
-	-- angka bertipe number: tanggal (epoch), persen (0..1), atau angka berformat
-
 	function Stat.setNumber(spec, n)
 		local k = string.lower(spec.rawKey or "")
 		if n >= 1e9 and n <= 4.2e9 and (k:find("ends?$") or k:find("expire") or k:find("until") or k:find("time$") or k:find("date$") or k:find("stamp")) then
@@ -1071,8 +1044,6 @@ local function makeParagraph(S)
 		spec.text = Stat.formatNumber(n, spec.exactNum)
 	end
 
-	-- deteksi tipe value
-
 	function Stat.classify(spec, v)
 		if v == nil then return Stat.setEmpty(spec) end
 		local tv = type(v)
@@ -1091,7 +1062,6 @@ local function makeParagraph(S)
 		if Stat.ON[low] then return Stat.setStatus(spec, true, low) end
 		if Stat.OFF[low] then return Stat.setStatus(spec, false, low) end
 
-		-- 1/32  ->  progress
 		local a, b = s:match("^([%d,%.]+)%s*/%s*([%d,%.]+)$")
 		if a then
 			local cur = tonumber((a:gsub(",", "")))
@@ -1101,7 +1071,6 @@ local function makeParagraph(S)
 			end
 		end
 
-		-- JSON: ["#1,000+","0"] atau {"Cyc":1,"P":[...]}
 		local json = Stat.tryJSON(s)
 		if json then
 			local list = Stat.chipsFromValue(json)
@@ -1110,7 +1079,6 @@ local function makeParagraph(S)
 			return
 		end
 
-		-- a|b;c  ->  chip (satu segmen saja = teks biasa)
 		if s:find("|", 1, true) then
 			local segs = {}
 			for seg in s:gmatch("[^|;]+") do
@@ -1124,7 +1092,6 @@ local function makeParagraph(S)
 			end
 		end
 
-		-- 1,2,3,4,5  ->  chip
 		local inner = s:match("^[%[%{%(](.*)[%]%}%)]$") or s
 		if inner:find(",", 1, true) and not Stat.isThousands(s) then
 			local list = Stat.chipList(inner)
@@ -1189,10 +1156,7 @@ local function makeParagraph(S)
 		return {kind = "note", text = text, key = "", sig = "note\2" .. text}
 	end
 
-	-- satu baris teks -> entry {key, value, opts} atau {note}
-
 	function Stat.entryFromLine(line)
-		-- format dump atribut:  Name (type) = value
 		local k, ty, v = line:match("^%s*([%w_%.%-]+)%s*%((%a+)%)%s*=%s*(.-)%s*$")
 		if k then
 			local value = v
@@ -1230,7 +1194,6 @@ local function makeParagraph(S)
 		if content == nil then return entries end
 		if type(content) == "table" then
 			if #content == 0 and next(content) ~= nil then
-				-- dictionary (mis. Instance:GetAttributes()) -> urut abjad
 				for k, v in pairs(content) do
 					entries[#entries + 1] = {key = tostring(k), value = v, opts = {}}
 				end
@@ -1259,8 +1222,6 @@ local function makeParagraph(S)
 		end
 		return entries
 	end
-
-	-- entries -> specs (pasangan XP+XPNeed digabung jadi satu progress)
 
 	function Stat.buildSpecs(entries, pairOn)
 		local specs, consumed, byNorm, seen = {}, {}, {}, {}
@@ -1313,8 +1274,6 @@ local function makeParagraph(S)
 		return table.concat(out, "\n")
 	end
 
-	-- warna: nama palet ("ok", "red", "acc", ...), alias ("green"), atau Color3. Selalu dibaca dari T (ikut tema).
-
 	function Stat.colorFn(c, default)
 		if typeof(c) == "Color3" then
 			return function() return c end
@@ -1337,8 +1296,6 @@ local function makeParagraph(S)
 		return "rbxassetid://" .. s
 	end
 
-	-- teks status untuk tile: On/Off (bukan DISABLED merah di setiap tile)
-
 	function Stat.tileStatusText(spec)
 		local w = spec.word or ""
 		if Stat.WORD[w] then
@@ -1359,8 +1316,6 @@ local function makeParagraph(S)
 		end
 		return {padY = 9, padX = 0, gap = 3, labelH = 15, labelSize = TS(12), valSize = TS(17), valH = 20, pillH = 20, chipH = 26, tileH = 0}
 	end
-
-	-- satu stat. mode "list": [garis] + Stack ; mode "tiles": kotak kecil berisi Stack
 
 	function Stat.newRow(M, mode)
 		local row = {dyn = {}, mode = mode}
@@ -1423,8 +1378,6 @@ local function makeParagraph(S)
 		return row
 	end
 
-	-- bagian value (dibangun ulang hanya jika isinya berubah)
-
 	function Stat.buildValue(row, spec, M, copyable)
 		for _, obj in ipairs(row.dyn) do
 			pcall(function() obj:Destroy() end)
@@ -1434,7 +1387,6 @@ local function makeParagraph(S)
 		local kind = spec.kind
 		local tiles = row.mode == "tiles"
 
-		-- ===== chip =====
 		if kind == "chips" then
 			local Flow = Instance.new("Frame")
 			Flow.Name = "Chips"
@@ -1472,7 +1424,6 @@ local function makeParagraph(S)
 			return
 		end
 
-		-- ===== aksesori kanan (pill / ikon) =====
 		local hasPill = spec.pill ~= nil and spec.pill ~= false and tostring(spec.pill) ~= ""
 		if tiles and spec.pillAuto then hasPill = false end
 		local hasIcon = (not hasPill) and spec.icon ~= nil and spec.icon ~= false
@@ -1503,7 +1454,6 @@ local function makeParagraph(S)
 		local valueFn = Stat.colorFn(spec.color, defaultCol)
 		local text = (tiles and isStatus) and Stat.tileStatusText(spec) or spec.text
 
-		-- ===== baris value =====
 		local Line = Instance.new("Frame")
 		Line.Name = "ValueLine"
 		Line.Size = UDim2.new(1, 0, 0, minH)
@@ -1588,7 +1538,6 @@ local function makeParagraph(S)
 			Img.Parent = Line
 		end
 
-		-- ===== progress bar =====
 		if kind == "progress" then
 			local tail = spec.tail or ""
 			local tailW = tail ~= "" and (math.ceil(measure(tail, TS(11), F_R)) + 4) or 0
@@ -1655,7 +1604,6 @@ local function makeParagraph(S)
 		local host, outer = parent, nil
 		if S.host then host, outer = S.host(parent) end
 
-		-- ===== data =====
 		local source = typeof(cfg.Source) == "Instance" and cfg.Source or nil
 		local entries
 		if source then
@@ -1671,7 +1619,6 @@ local function makeParagraph(S)
 		local headH = compact and 24 or 28
 		local padTop = compact and 8 or 12
 
-		-- ===== kartu =====
 		local ParaFrame = Instance.new("Frame")
 		ParaFrame.Name = "Paragraph"
 		ParaFrame.Size = UDim2.new(1, S.inset or 0, 0, 0)
@@ -1694,7 +1641,6 @@ local function makeParagraph(S)
 		PL.SortOrder = Enum.SortOrder.LayoutOrder
 		PL.Parent = ParaFrame
 
-		-- ===== header: ikon + judul (huruf besar) + jumlah + garis aksen =====
 		local Head = Instance.new("Frame")
 		Head.Name = "Header"
 		Head.Size = UDim2.new(1, 0, 0, headH)
@@ -1724,7 +1670,6 @@ local function makeParagraph(S)
 			Size = UDim2.new(0, 60, 1, 0), Position = UDim2.new(1, 0, 0, 0), AnchorPoint = Vector2.new(1, 0), Text = "",
 			Font = F_C, TextSize = TS(11), TextXAlignment = Enum.TextXAlignment.Right, Visible = false,
 		}, "dim")
-		-- label tersembunyi = sumber teks yang diterjemahkan; yang tampil = versi huruf besar
 		local TitleSrc = label(Head, {Size = UDim2.new(0, 0, 0, 0), Text = title or "", Visible = false}, "dim")
 		local titleEntry = trk(TitleSrc, "Text", title or "")
 		local function syncTitle()
@@ -1745,7 +1690,6 @@ local function makeParagraph(S)
 		HG.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.85)})
 		HG.Parent = HLine
 
-		-- ===== toolbar: filter + sembunyikan yang kosong =====
 		local Tools = Instance.new("Frame")
 		Tools.Name = "Tools"
 		Tools.Size = UDim2.new(1, 0, 0, 34)
@@ -1797,7 +1741,6 @@ local function makeParagraph(S)
 		corner(EmptyBtn, 8)
 		local EStroke = stroke(EmptyBtn, function() return hideEmpty and T[K.accBorder] or T[K.border] end, 1)
 
-		-- ===== daftar =====
 		local Rows = Instance.new("Frame")
 		Rows.Name = "Rows"
 		Rows.Size = UDim2.new(1, 0, 0, 0)
@@ -1811,8 +1754,7 @@ local function makeParagraph(S)
 		RL.SortOrder = Enum.SortOrder.LayoutOrder
 		RL.Parent = Rows
 
-		-- ===== state =====
-		local specs = {}
+	 local specs = {}
 		local M = mode and Stat.metrics(mode, compact) or nil
 		local cols = 1
 		local groups, rowByUid, groupState = {}, {}, {}
@@ -1848,7 +1790,6 @@ local function makeParagraph(S)
 			return math.max(1, math.min(3, math.floor((W + Stat.GAP) / (minTile + Stat.GAP))))
 		end
 
-		-- lebar tile: teks panjang / chip / catatan melebar penuh, sisanya 1/cols
 		local function applySpan(row, s)
 			if mode ~= "tiles" then return end
 			local long = (s.kind == "text" or s.kind == "progress") and #(s.text or "") > 14
@@ -2022,14 +1963,12 @@ local function makeParagraph(S)
 		function render()
 			specs = Stat.buildSpecs(entries, pairOn)
 
-			-- tools muncul untuk daftar panjang (atau Search = true)
 			local wantTools = cfg.Search == true or (cfg.Search ~= false and #specs >= 14)
 			if wantTools ~= showTools then
 				showTools = wantTools
 			end
 			layoutHeader()
 
-			-- layout dipilih sekali: daftar pendek = list, daftar panjang / grup = tiles
 			local grouping = wantGroups()
 			if not mode and #specs > 0 then
 				mode = (grouping or #specs > 8 or entries.sorted == true) and "tiles" or "list"
@@ -2037,7 +1976,6 @@ local function makeParagraph(S)
 				if mode == "tiles" then cols = computeCols() end
 			end
 
-			-- grup otomatis dari prefix kunci; grup < 3 anggota masuk "General"
 			local counts = {}
 			if grouping then
 				for _, s in ipairs(specs) do
@@ -2072,7 +2010,6 @@ local function makeParagraph(S)
 			end
 			if seen["General"] then order[#order + 1] = "General" end
 
-			-- baris
 			local alive, perGroup = {}, {}
 			for _, s in ipairs(specs) do
 				local g = ensureGroup(s.gname)
@@ -2127,7 +2064,6 @@ local function makeParagraph(S)
 		layoutHeader()
 		render()
 
-		-- ===== controller =====
 		local function upsert(key, value, extra)
 			local n = Stat.norm(key)
 			for _, e in ipairs(entries) do
@@ -2182,7 +2118,6 @@ local function makeParagraph(S)
 		function controller:SetContent(newContent)
 			controller:Set(nil, newContent)
 		end
-		-- ubah satu baris; value nil = hapus; key belum ada = baris baru ditambahkan
 		function controller:SetValue(key, value, extra)
 			if value == nil then
 				local removed = removeKey(key)
@@ -2198,7 +2133,6 @@ local function makeParagraph(S)
 			render()
 			return removed
 		end
-		-- baca ulang semua atribut dari Source
 		function controller:Refresh()
 			if not source then return end
 			local okA, attrs = pcall(function() return source:GetAttributes() end)
@@ -2214,7 +2148,6 @@ local function makeParagraph(S)
 		controller.Rows = Rows
 		finish(controller, outer or ParaFrame)
 
-		-- ===== Source: update live saat atribut berubah =====
 		if source then
 			local pending, scheduled, conn = {}, false, nil
 			conn = BulbGui:_conn(source.AttributeChanged, function(name)
@@ -2247,7 +2180,6 @@ local function makeParagraph(S)
 			end
 		end)
 
-		-- ===== daftarkan ke halaman (pencarian / kolom halaman) =====
 		local shown = outer or ParaFrame
 		local page = container and S.gridPage and S.gridPage(container) or nil
 		if wantGrid and page and parent == container and page.AddCard then
@@ -2271,9 +2203,8 @@ local function makeParagraph(S)
 	return CreateParagraph
 end
 
--- metode bersama yang identik di semua style
 local function installShared(obj, hooks)
-	local BulbGui = obj  -- (bayangan) objek yang sedang dipasangi
+	local BulbGui = obj
 	local removeTab = hooks.removeTab
 
 	function obj:_allowVersion(name, required)
@@ -2544,7 +2475,6 @@ local function installShared(obj, hooks)
 
 end
 
--- pembungkus API (alias argumen, gerbang versi) + pencarian nama tak peka huruf besar
 local function finalizeAPI(BulbGui, Impl)
 	local KINDS = {
 		CreateTab = "tab",
@@ -2628,9 +2558,6 @@ end
 
 local Styles = {}
 
--- ------------------------------------------------------------
--- STYLE: bulb — sidebar kiri + kartu
--- ------------------------------------------------------------
 Styles.bulb = function()
 	local STYLE_NAME = "bulb"
 	local BulbGui = {}
@@ -4781,35 +4708,6 @@ Styles.bulb = function()
 		}, ButtonFrame)
 	end
 
-	-- ============================================================
-	-- PARAGRAPH = PANEL STATISTIK (v2)
-	-- Label di ATAS, value di BAWAH (bukan kiri-kanan).
-	--
-	-- Sumber data:
-	--   Content = "Key: Value\nKey: Value"          (satu baris = satu stat)
-	--   Content = "Name (number) = 5"               (format dump atribut juga dikenali)
-	--   Content = player:GetAttributes()            (dictionary, otomatis diurutkan)
-	--   Content = { {Name=, Value=, Max=, ...}, }   (tabel baris)
-	--   Source  = instance                          (baca atribut + update LIVE)
-	--
-	-- Deteksi value:
-	--   Off / On / true / false  -> status       1/32  -> progress bar
-	--   angka                    -> 1,838 | 2,484.32 | 57.05T (>= 1 juta disingkat)
-	--   1,2,3  | a|b;c           -> chip          ["a","b"] / {"k":1} (JSON) -> chip
-	--   XP + XPNeed              -> progress otomatis (Need/Max/Goal/Cap)
-	--   *Pct (0..1)              -> progress persen      *Ends/*Time (epoch) -> tanggal
-	--   kosong                   -> "-" (bisa disembunyikan)
-	--
-	-- Layout: <= 8 baris = daftar (garis pemisah); lebih banyak = tile grid responsif.
-	--
-	-- Opsi: Title, Icon (false = tanpa ikon), Content, Source, Compact, Grid (kolom halaman),
-	--       Layout ("list"/"tiles"), Columns, Group (true/false, default otomatis >= 14 baris),
-	--       GroupCollapsed, Search (kotak filter), HideEmpty, Pair, Plain, Copyable, NoTranslate
-	-- Baris tabel: {Name, Value, Max, Exact, Icon, IconColor, Color, Pill, PillColor, List, Group, Type="text"}
-	-- Controller: Set(title, content), SetTitle, SetContent, SetValue(key, value, extra), Remove(key), Refresh, Get
-	-- ============================================================
-
-	-- ---------- PARAGRAF: sama dengan BulbGui (panel statistik) ----------
 	local ParaSkin = {
 		F_B = F_B, F_M = F_M, F_R = F_R, F_C = F_C,
 		K = {inset = "bg950", border = "border", accBorder = "accBorder", soft = "soft", white = "white", dim2 = "dim2"},
@@ -5580,9 +5478,6 @@ Styles.bulb = function()
 	return BulbGui
 end
 
--- ------------------------------------------------------------
--- STYLE: nova — Ember Deck
--- ------------------------------------------------------------
 Styles.nova = function()
 	local STYLE_NAME = "nova"
 	local BulbGui = {}
@@ -5653,8 +5548,6 @@ Styles.nova = function()
 		return s
 	end
 
-	-- gradient aksen: a -> b (kunci tema), inst.BackgroundColor3 harus putih
-
 	local function grad(inst, a, b, rot)
 		local g = Instance.new("UIGradient")
 		g.Rotation = rot or 0
@@ -5701,8 +5594,6 @@ Styles.nova = function()
 		F:GetPropertyChangedSignal("Visible"):Connect(function() scheduleRegroup(parent) end)
 		scheduleRegroup(parent)
 	end
-
-	-- pemisah + notch aksen saat hover
 
 	local function decorate(F, withNotch)
 		local Div = Instance.new("Frame")
@@ -5765,8 +5656,6 @@ Styles.nova = function()
 		return Desc
 	end
 
-	-- tinggi baris menyesuaikan label/deskripsi yang membungkus (teks panjang / terjemahan)
-
 	local function fitRow(frame, lbl, desc, baseH, extra)
 		extra = extra or 0
 		lbl.TextWrapped = true
@@ -5808,12 +5697,7 @@ Styles.nova = function()
 		task.defer(upd)
 	end
 
-	-- ============================================
-	-- PARENT RESOLVER + REGISTRASI PENCARIAN
-	-- ============================================
-
 	local cardByBody = setmetatable({}, {__mode = "k"})
-
 	local pageByLoose = setmetatable({}, {__mode = "k"})
 
 	local function reg(parent, frame, name, desc)
@@ -5826,10 +5710,6 @@ Styles.nova = function()
 		local page = pageByLoose[parent]
 		if page then page.AddLoose(frame, key) end
 	end
-
-	-- ============================================
-	-- HALAMAN: scroll + panel "loose" (elemen tanpa section) + daftar section
-	-- ============================================
 
 	local function buildPage(parent, title, desc)
 		local page = {Sections = {}, LooseEntries = {}}
@@ -5907,10 +5787,6 @@ Styles.nova = function()
 
 		return page
 	end
-
-	-- ============================================
-	-- SECTION: panel dengan header (bar aksen + judul + jumlah + panah)
-	-- ============================================
 
 	local function buildSection(page, o)
 		local collapsed = o.Collapsed == true
@@ -6091,10 +5967,6 @@ Styles.nova = function()
 		return Root, card
 	end
 
-	-- ============================================
-	-- CONFIG SYSTEM
-	-- ============================================
-
 	function BulbGui:_initConfigSystem(config)
 		self._savedFlags = {}
 		self._configSaving = toBool(config.ConfigSaving, true)
@@ -6166,10 +6038,6 @@ Styles.nova = function()
 		self.Pages.Visible = vis
 		ui.Footer.Visible = vis
 	end
-
-	-- ============================================
-	-- SHOW / HIDE / MINIMIZE
-	-- ============================================
 
 	function BulbGui:_updateLauncher()
 		local ui = self._ui
@@ -6249,8 +6117,6 @@ Styles.nova = function()
 		end
 	end
 
-	-- layout responsif: brand / pencarian / label tab menyesuaikan lebar jendela
-
 	function BulbGui:_applyLayout()
 		if self._animating or not self.Main then return end
 		local w = self.Main.AbsoluteSize.X
@@ -6275,10 +6141,6 @@ Styles.nova = function()
 		u.Crumb.Size = UDim2.new(1, w >= 400 and -190 or -50, 1, 0)
 		u.Stats.Visible = w >= 340
 	end
-
-	-- ============================================
-	-- WINDOW SHELL
-	-- ============================================
 
 	function BulbGui:_createShadow(ScreenGui, size)
 		local Shadow = Instance.new("ImageLabel")
@@ -6427,8 +6289,6 @@ Styles.nova = function()
 		return Btn
 	end
 
-	-- toast: default bawah-tengah (NotifyPosition: "bottomcenter", "topright", "bottomleft", dst.)
-
 	function BulbGui:_createNotifHolder(ScreenGui, position)
 		local pos = string.lower(tostring(position or "bottomcenter"))
 		local bottom = string.find(pos, "bottom", 1, true) ~= nil
@@ -6456,8 +6316,6 @@ Styles.nova = function()
 		Layout.Parent = Holder
 		return Holder
 	end
-
-	-- resize grip: segitiga titik-titik
 
 	function BulbGui:_createResizeHandle(Shadow)
 		local Handle = Instance.new("TextButton")
@@ -6739,10 +6597,6 @@ Styles.nova = function()
 		end
 	end
 
-	-- ============================================
-	-- BUILDERS: header / tab strip / footer / settings / loops
-	-- ============================================
-
 	function BulbGui:_buildHeader(Main, config)
 		local ui = self._ui
 
@@ -6793,7 +6647,6 @@ Styles.nova = function()
 		local MinDot = dot("Minimize", 20, Color3.fromRGB(254, 188, 46), "-", 14)
 		local SetDot, SetRing = dot("Settings", 40, "acc", "⚙", 11)
 
-		-- brand
 		local Brand = Instance.new("Frame")
 		Brand.Name = "Brand"
 		Brand.Size = UDim2.new(0, 150, 1, 0)
@@ -6835,7 +6688,6 @@ Styles.nova = function()
 			Font = F_C, TextSize = 10, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd,
 		}, "acc")
 
-		-- pencarian (kapsul)
 		local SearchBar = Instance.new("Frame")
 		SearchBar.Name = "SearchBar"
 		SearchBar.Size = UDim2.new(1, -250, 0, 28)
@@ -7078,10 +6930,6 @@ Styles.nova = function()
 		end)
 	end
 
-	-- ============================================
-	-- INIT
-	-- ============================================
-
 	function BulbGui:Init(config)
 		if type(config) == "string" then
 			config = {Name = config}
@@ -7098,7 +6946,6 @@ Styles.nova = function()
 		table.clear(bindings)
 		self:_initConfigSystem(config)
 
-		-- bahasa
 		local savedLang = normalizeLang(config.Language or self._savedFlags["_Language"])
 		self._savedFlags["_Language"] = savedLang
 		currentLang = savedLang
@@ -7121,7 +6968,6 @@ Styles.nova = function()
 		transCache = type(savedCache) == "table" and savedCache or {}
 		transDirty = false
 
-		-- versi
 		local reqVer = toNum(config.Version, nil)
 		local ver = GUI_VERSION
 		if reqVer ~= nil and reqVer == reqVer then
@@ -7134,13 +6980,11 @@ Styles.nova = function()
 		self._version = ver
 		self._gate = false
 
-		-- tema
 		local themeDef = findTheme(config.Theme or self._savedFlags["_Theme"])
 		setPalette(themeDef)
 		self._themeName = themeDef.Name
 		self._savedFlags["_Theme"] = themeDef.Name
 
-		-- opsi
 		self._holdDelete = toBool(self._savedFlags["_HoldDelete"], toBool(config.HoldToDelete, true))
 		self._holdTime = math.max(0.2, toNum(config.HoldDeleteTime, 0.8))
 		self._resizable = toBool(config.Resizable, true)
@@ -7209,7 +7053,6 @@ Styles.nova = function()
 		self:_conn(Main:GetPropertyChangedSignal("AbsoluteSize"), function() self:_applyLayout() end)
 		self:_startLoops(Shadow)
 
-		-- halaman Settings (tombol = dot ketiga di header)
 		local SettingsPage = buildPage(Pages, "Settings", "Manage theme, shortcuts and interface preferences.")
 		self.SettingsContent = SettingsPage.Loose
 		self.SettingsEntry = self:_registerSettings(SettingsPage, SetDot, SetRing)
@@ -7227,10 +7070,6 @@ Styles.nova = function()
 		self._gate = true
 		return self
 	end
-
-	-- ============================================
-	-- API PUBLIK: tema, bahasa, visibilitas, flag, versi
-	-- ============================================
 
 	function BulbGui:SetTheme(name)
 		local def = findTheme(name)
@@ -7384,10 +7223,6 @@ Styles.nova = function()
 		end)
 	end
 
-	-- ============================================
-	-- CONFIRMATION — dialog tengah dengan lingkaran ikon
-	-- ============================================
-
 	function BulbGui:ConfirmationAction(config)
 		config = config or {}
 		if not self.ScreenGui or not alive(self.ScreenGui) then return end
@@ -7533,10 +7368,6 @@ Styles.nova = function()
 		end)
 	end
 
-	-- ============================================
-	-- TAB MANAGEMENT
-	-- ============================================
-
 	local function removeTab(entry)
 		if not entry or entry.Removed then return false end
 		entry.Removed = true
@@ -7675,8 +7506,6 @@ Styles.nova = function()
 		}
 	end
 
-	-- ---------- BUTTON: gradient, menyusut saat ditekan ----------
-
 	function Impl.CreateButton(self, cfg)
 		local text = toStr(cfg.Name, "Button")
 		local callback = toFn(cfg.Callback)
@@ -7789,9 +7618,6 @@ Styles.nova = function()
 		}, Row)
 	end
 
-	-- ---------- PARAGRAPH: callout inset bertinta aksen ----------
-
-	-- ---------- PARAGRAF: sama dengan BulbGui (panel statistik) ----------
 	local ParaSkin = {
 		F_B = F_B, F_M = F_M, F_R = F_R, F_C = F_C, tsd = 1,
 		K = {inset = "bg", border = "line", accBorder = "accLine", soft = "accSoft", white = "text", dim2 = "mute"},
@@ -7934,8 +7760,6 @@ Styles.nova = function()
 		}, Row)
 	end
 
-	-- ---------- TOGGLE: segmented OFF | ON ----------
-
 	function Impl.CreateToggle(self, cfg)
 		local text = toStr(cfg.Name, "Toggle")
 		local flag = cfg.Flag
@@ -8045,8 +7869,6 @@ Styles.nova = function()
 			SetHold = function(_, f) hold = toFn(f) end,
 		}, Row)
 	end
-
-	-- ---------- SLIDER: batang tebal + handle pill ----------
 
 	function Impl.CreateSlider(self, cfg)
 		local text = toStr(cfg.Name, "Slider")
@@ -8194,8 +8016,6 @@ Styles.nova = function()
 			end
 		}, Row)
 	end
-
-	-- ---------- DROPDOWN: daftar radio / checkbox yang terbuka di dalam baris ----------
 
 	function Impl.CreateDropdown(self, cfg)
 		local text = toStr(cfg.Name, "Dropdown")
@@ -8537,8 +8357,6 @@ Styles.nova = function()
 		}, Wrap)
 	end
 
-	-- ---------- KEYBIND: keycap 3D ----------
-
 	function Impl.CreateKeybind(self, cfg)
 		local text = toStr(cfg.Name, "Keybind")
 		local currentKey = Enum.KeyCode.F
@@ -8571,7 +8389,6 @@ Styles.nova = function()
 
 		local waitingForKey = false
 
-		-- dasar keycap (bibir bawah 3D)
 		local Base = Instance.new("Frame")
 		Base.Size = UDim2.new(0, 100, 0, 32)
 		Base.Position = UDim2.new(1, -112, 0.5, 0)
@@ -8667,10 +8484,6 @@ Styles.nova = function()
 		}, Row)
 	end
 
-	-- ============================================
-	-- PEMASANGAN API (alias argumen, gerbang versi, pembungkus aman)
-	-- ============================================
-
 	installShared(BulbGui, {removeTab = removeTab})
 	finalizeAPI(BulbGui, Impl)
 
@@ -8681,9 +8494,6 @@ Styles.nova = function()
 	return BulbGui
 end
 
--- ------------------------------------------------------------
--- STYLE: jh — Gold Crown
--- ------------------------------------------------------------
 Styles.jh = function()
 	local STYLE_NAME = "jh"
 	local BulbGui = {}
@@ -9939,7 +9749,6 @@ Styles.jh = function()
 		bind(Glow, "BackgroundColor3", "acc")
 		Glow.Parent = Main
 
-		-- HEADER (atas): brand | search | perf + kontrol
 		local Header = Instance.new("Frame")
 		Header.Name = "Header"
 		Header.Size = UDim2.new(1, 0, 0, TOP_H)
@@ -9997,7 +9806,6 @@ Styles.jh = function()
 		local toggleKey = config.ToggleKey
 		if typeof(toggleKey) ~= "EnumItem" then toggleKey = Enum.KeyCode.RightShift end
 
-		-- DOCK (bawah): tab horizontal (ikon atas, label bawah) + Settings di kanan
 		local Dock = Instance.new("Frame")
 		Dock.Name = "Dock"
 		Dock.Size = UDim2.new(1, 0, 0, DOCK_H)
@@ -10869,7 +10677,6 @@ Styles.jh = function()
 		}, ButtonFrame)
 	end
 
-	-- ---------- PARAGRAF: sama dengan BulbGui (panel statistik) ----------
 	local ParaSkin = {
 		F_B = F_B, F_M = F_M, F_R = F_R, F_C = F_C,
 		K = {inset = "bg950", border = "border", accBorder = "accBorder", soft = "soft", white = "white", dim2 = "dim2"},
@@ -11640,9 +11447,6 @@ Styles.jh = function()
 	return BulbGui
 end
 
--- ------------------------------------------------------------
--- STYLE: luzara — Pixel
--- ------------------------------------------------------------
 Styles.luzara = function()
 	local STYLE_NAME = "luzara"
 	local BulbGui = {}
@@ -13234,7 +13038,6 @@ Styles.luzara = function()
 		}, Outer)
 	end
 
-	-- ---------- PARAGRAF: sama dengan BulbGui (panel statistik) ----------
 	local ParaSkin = {
 		F_B = F_T, F_M = F_BODY, F_R = F_BODY, F_C = F_BODY,
 		K = {inset = "shade", border = "line", accBorder = "acc", soft = "accSoft", white = "text", dim2 = "dim2"},
@@ -13910,9 +13713,6 @@ Styles.luzara = function()
 	return BulbGui
 end
 
--- ------------------------------------------------------------
--- STYLE: luaCxre — Royal Violet
--- ------------------------------------------------------------
 Styles.luaCxre = function()
 	local STYLE_NAME = "luaCxre"
 	local BulbGui = {}
@@ -16089,35 +15889,6 @@ Styles.luaCxre = function()
 		}, ButtonFrame)
 	end
 
-	-- ============================================================
-	-- PARAGRAPH = PANEL STATISTIK (v2)
-	-- Label di ATAS, value di BAWAH (bukan kiri-kanan).
-	--
-	-- Sumber data:
-	--   Content = "Key: Value\nKey: Value"          (satu baris = satu stat)
-	--   Content = "Name (number) = 5"               (format dump atribut juga dikenali)
-	--   Content = player:GetAttributes()            (dictionary, otomatis diurutkan)
-	--   Content = { {Name=, Value=, Max=, ...}, }   (tabel baris)
-	--   Source  = instance                          (baca atribut + update LIVE)
-	--
-	-- Deteksi value:
-	--   Off / On / true / false  -> status       1/32  -> progress bar
-	--   angka                    -> 1,838 | 2,484.32 | 57.05T (>= 1 juta disingkat)
-	--   1,2,3  | a|b;c           -> chip          ["a","b"] / {"k":1} (JSON) -> chip
-	--   XP + XPNeed              -> progress otomatis (Need/Max/Goal/Cap)
-	--   *Pct (0..1)              -> progress persen      *Ends/*Time (epoch) -> tanggal
-	--   kosong                   -> "-" (bisa disembunyikan)
-	--
-	-- Layout: <= 8 baris = daftar (garis pemisah); lebih banyak = tile grid responsif.
-	--
-	-- Opsi: Title, Icon (false = tanpa ikon), Content, Source, Compact, Grid (kolom halaman),
-	--       Layout ("list"/"tiles"), Columns, Group (true/false, default otomatis >= 14 baris),
-	--       GroupCollapsed, Search (kotak filter), HideEmpty, Pair, Plain, Copyable, NoTranslate
-	-- Baris tabel: {Name, Value, Max, Exact, Icon, IconColor, Color, Pill, PillColor, List, Group, Type="text"}
-	-- Controller: Set(title, content), SetTitle, SetContent, SetValue(key, value, extra), Remove(key), Refresh, Get
-	-- ============================================================
-
-	-- ---------- PARAGRAF: sama dengan BulbGui (panel statistik) ----------
 	local ParaSkin = {
 		F_B = F_B, F_M = F_M, F_R = F_R, F_C = F_C,
 		K = {inset = "bg950", border = "border", accBorder = "accBorder", soft = "soft", white = "white", dim2 = "dim2"},
@@ -16917,10 +16688,6 @@ Styles.luaCxre = function()
 	return BulbGui
 end
 
-
--- ============================================================
--- HUB: pemilihan style saat Init
--- ============================================================
 local Hub = {}
 Hub.__hub = true
 Hub.Version = TVersion
