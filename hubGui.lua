@@ -1,23 +1,13 @@
 local TweenService = game:GetService("TweenService")
-
 local Players = game:GetService("Players")
-
 local UIS = game:GetService("UserInputService")
-
 local CoreGui = game:GetService("CoreGui")
-
 local TextService = game:GetService("TextService")
-
 local HttpService = game:GetService("HttpService")
-
 local RunService = game:GetService("RunService")
-
 local Stats = game:GetService("Stats")
-
 local TVersion = 6.9
-
 local GUI_VERSION = 6
-
 local FUNC_VERSION = {}
 
 for _, fname in ipairs({
@@ -252,19 +242,12 @@ for en, id in pairs(PRESET.id) do
 end
 
 local transCache = {}
-
 local transDirty = false
-
 local translatables = {}
-
 local transQueue = {}
-
 local transWorking = false
-
 local transBackoff = 0
-
 local transEmail = nil
-
 local transSource = "Autodetect"
 
 local function httpFetch(url)
@@ -15325,15 +15308,6 @@ Styles.luaCxre = function()
 			CurrentKeybind = toggleKey,
 			Flag = "_ToggleKey",
 			Callback = function() BulbGui:_toggleWindow() end
-		})
-		self:CreateSettingsToggle({
-			Name = "Hold Tab to Delete",
-			Description = "Hold a tab button to delete it",
-			CurrentValue = self._holdDelete,
-			Flag = "_HoldDelete",
-			Callback = function(v)
-				BulbGui._holdDelete = v and true or false
-			end
 		})
 
 		if toBool(config.StartHidden, false) then
