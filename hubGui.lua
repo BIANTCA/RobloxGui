@@ -10097,15 +10097,6 @@ Styles.jh = function()
 			Flag = "_ToggleKey",
 			Callback = function() BulbGui:_toggleWindow() end
 		})
-		self:CreateSettingsToggle({
-			Name = "Hold Tab to Delete",
-			Description = "Hold a tab button to delete it",
-			CurrentValue = self._holdDelete,
-			Flag = "_HoldDelete",
-			Callback = function(v)
-				BulbGui._holdDelete = v and true or false
-			end
-		})
 
 		if toBool(config.StartHidden, false) then
 			self._open = false
