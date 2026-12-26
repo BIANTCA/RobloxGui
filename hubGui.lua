@@ -1,13 +1,363 @@
+--[==[
+================================================================================
+ HubGui  v7.0  -  Multi-skin Roblox UI library
+ One API, five visual styles: "bulb", "luaCxre", "luzara", "nova", "jh".
+================================================================================
+
+ TABLE OF CONTENTS
+   1. Quick start
+   2. Hub:Init(config)  - every configuration option
+   3. Key system (custom key / keyless)
+   4. Splash (loading) screen
+   5. Window behaviour: snap, clamp, mobile anti-overlap
+   6. Tabs
+   7. Sections
+   8. Elements: Button, Toggle, Slider, Dropdown, Input, Keybind, Paragraph
+   9. Settings tab helpers (CreateSettings*)
+  10. Notifications and confirmation dialogs
+  11. Window / utility methods
+  12. Flags and config saving
+  13. Languages and themes
+  14. Argument aliases / forgiving calls
+  15. Notes
+
+--------------------------------------------------------------------------------
+ 1. QUICK START
+--------------------------------------------------------------------------------
+   local Hub = loadstring(game:HttpGet("<url of this file>"))()
+
+   Hub:Init({
+       Name  = "My Script",
+       Style = "luaCxre",          -- bulb | luaCxre | luzara | nova | jh
+       keySystem = "Anjay",        -- optional. Omit it and the script is keyless.
+   })
+
+   local tab = Hub:CreateTab({Name = "Main", Icon = 4483362458})
+   tab:CreateSection({Name = "Combat"})
+   tab:CreateToggle({
+       Name = "Aimbot", Flag = "aim", CurrentValue = false,
+       Callback = function(state) print("Aimbot:", state) end,
+   })
+   tab:CreateSlider({
+       Name = "FOV", Range = {30, 120}, Increment = 1, CurrentValue = 70, Suffix = " deg",
+       Callback = function(v) print(v) end,
+   })
+
+ Hub:Init(...) must be called before any Create* method. Hub:Init yields while the
+ key window is open (key system only). The splash screen does NOT block the script:
+ tabs and elements can be created while it is playing.
+
+--------------------------------------------------------------------------------
+ 2. Hub:Init(config)   (config may also be a plain string = Name)
+--------------------------------------------------------------------------------
+ Option names are case-insensitive (keySystem == KeySystem == keysystem).
+
+ Identity
+   Name              string    Window / brand title. Default depends on the style.
+   Subtitle          string    Small text under the title (style dependent).
+   Badge             string    Version badge text (style dependent). Default "v<version>".
+   Icon              number|string  Roblox asset id for the brand / launcher icon.
+   Style             string    "bulb" | "luaCxre" | "luzara" | "nova" | "jh".
+                               Aliases: Skin, UIStyle. Unknown value -> "bulb".
+   Theme             string    Theme name (each style has its own list; see the Theme
+                               dropdown in Settings). Saved choice wins if Theme is omitted.
+
+ Window
+   Size              UDim2     Only the Offset part is used (width/height in pixels).
+   InitialScale      number    Scale applied to the base size (style dependent default).
+   Resizable         boolean   Show the resize handle. Default true.
+   Draggable         boolean   Drag the window by its header. Default true.
+   Search            boolean   Show the search box (Ctrl+K focuses it). Default true.
+   StartHidden       boolean   Create the window closed (only the launcher button shows).
+   ShowStats         boolean   Show FPS / ping on the launcher pill while closed. Default true.
+   ToggleButton      boolean   Show the round launcher button. Default true.
+   ToggleButtonPosition  UDim2 Initial position of the launcher button.
+   ToggleKey         Enum.KeyCode  Key that shows / hides the window. Default RightShift.
+                               (Can be rebound by the user in Settings.)
+   DefaultTab        string|number  Tab (name or index) selected when it is created.
+   HoldToDelete      boolean   Hold a tab button to delete it. Default true.
+   HoldDeleteTime    number    Seconds to hold. Default 0.8.
+   Version           number    Required GUI version (see notes). Default = current (6).
+
+ Window behaviour (new, also exposed in the Settings tab)
+   SnapToEdges       boolean   Window sticks to screen edges / center while dragging. Default true.
+   SnapDistance      number    Snap range in pixels (2-60). Default 12.
+   ClampWindow       boolean   Keep the window inside the screen. Default true.
+   MobileAntiOverlap boolean   Mobile layout protection (see section 5). Default true.
+
+ Notifications
+   NotifyPosition    string    "topright", "topleft", "bottomright", "bottomleft"
+                               (nova / luzara also accept "topcenter" / "bottomcenter").
+   LoadedNotification boolean  Show the "loaded" toast after startup. Default true.
+   NotifyTitle, NotifyContent, NotifyDuration, NotifyImage   Customise that toast.
+
+ Language / translation
+   Language          string    "Default (Script)", "English" or "Indonesian".
+   SourceLanguage    string    Language code of your script text (default autodetect).
+   TranslateEmail    string    Optional e-mail for a higher MyMemory translation quota.
+
+ Config saving
+   ConfigSaving      boolean   Save flags to a JSON file (needs writefile). Default true.
+   FolderName        string    Config folder. Default depends on the style.
+   FileName          string    Config file.   Default "default.json".
+
+ Startup
+   keySystem         see section 3.
+   Splash            see section 4 (boolean or table).
+   SplashTitle, SplashSubtitle, SplashDuration, SplashIcon    see section 4.
+
+ Returns the Hub table. Other Hub functions:
+   Hub:GetStyle()            -> string, the active style name.
+   Hub:GetStyles()           -> {"bulb","luaCxre","luzara","nova","jh"}
+   Hub:SetSplashStatus(text) -> boolean, replace the splash status line (section 4).
+
+--------------------------------------------------------------------------------
+ 3. KEY SYSTEM
+--------------------------------------------------------------------------------
+ No keySystem option  ->  keyless, the window opens normally.
+
+ Hub:Init({keySystem = "Anjay"})                       -- one custom key
+ Hub:Init({keySystem = {"Anjay", "Vip-2026"}})         -- several valid keys
+ Hub:Init({keySystem = function(key) return key == "x" end})   -- custom validator
+ Hub:Init({keySystem = {                               -- full configuration
+     Key           = "Anjay",            -- string or {"a","b"}  (alias: Keys)
+     Validate      = function(key)       -- optional; return true, or false, "error text"
+                         return key == "Anjay"
+                     end,
+     Title         = "My Script",        -- key window title (default: Name)
+     Subtitle      = "Key System",
+     Note          = "Get your key from our Discord.",
+     Link          = "https://discord.gg/xxxx",   -- adds a "Get Key" button (copies link)
+     SaveKey       = true,               -- remember a valid key (default true)
+     MaxAttempts   = 0,                  -- 0 = unlimited
+     CaseSensitive = true,
+ }})
+
+ Behaviour
+   * The key window is shown BEFORE the main window; Hub:Init yields until it is done.
+   * Valid key  -> splash screen (if enabled) -> main window.
+   * Cancel / too many attempts -> the GUI is destroyed and Hub:Init raises an error
+     ("Script stopped"), so the rest of your script does not run.
+   * A saved key is checked silently on the next launch (no window if still valid).
+   * Settings tab gets a "Forget Saved Key" button when SaveKey is on.
+
+--------------------------------------------------------------------------------
+ 4. SPLASH (LOADING) SCREEN
+--------------------------------------------------------------------------------
+ Shown after the key check (if any). Displays the script title, an icon, a progress
+ bar and a status line, then fades out and reveals the main window.
+
+   Splash          boolean | table   false = disabled. Default true.
+                   Table form: {Title=, Subtitle=, Duration=, Icon=}
+   SplashTitle     string    Default: Name.
+   SplashSubtitle  string    Default: Subtitle, or "Loading script...".
+   SplashDuration  number    Seconds (0.5 - 15). Default 2.2.
+   SplashIcon      number    Asset id. Default: Icon, or the built-in icon.
+
+   Hub:SetSplashStatus("Loading ESP...")   -- change the status line while it is visible
+
+ Users can turn the splash off permanently with "Show Splash Screen" in Settings.
+
+--------------------------------------------------------------------------------
+ 5. WINDOW BEHAVIOUR  (all options also live in the Settings tab)
+--------------------------------------------------------------------------------
+   Snap to Edges      While dragging, the window snaps to the screen edges and to the
+                      screen center when closer than SnapDistance pixels.
+   Snap Distance      Slider, 4 - 40 px.
+   Keep Window On Screen (clamp)
+                      The window can never be dragged / resized outside the visible
+                      screen (the Roblox top bar area is respected). It is also
+                      re-fitted when the screen size or orientation changes.
+   Mobile Anti-Overlap (touch devices)
+                      * Window size is capped to the screen, top bar excluded.
+                      * The window moves up while the on-screen keyboard is open
+                        (when a TextBox inside the GUI is focused) and returns after.
+                      * The launcher button is hidden while the window is open so it
+                        does not cover the UI.
+                      * Notifications are narrowed and moved below the top bar.
+   Reset Window       Button: center the window and restore the default size.
+   Show Splash Screen Toggle (applies on next launch).
+
+--------------------------------------------------------------------------------
+ 6. TABS
+--------------------------------------------------------------------------------
+   local tab = Hub:CreateTab("Main", 4483362458)
+   local tab = Hub:CreateTab({Name = "Main", Icon = 4483362458, Description = "...", Expanded = true})
+
+   Config: Name, Icon (asset id), Description, Expanded (select this tab immediately).
+   Returned tab object:
+     tab.Name, tab.TabContent, tab.Frame
+     tab:Select()   tab:Delete(confirm?)   tab:Destroy()   tab:Exists()
+     tab:Create<Anything>(...)   every element method below works on a tab object.
+   Holding a tab button deletes it (if HoldToDelete is true) after a confirmation.
+
+   Hub:DeleteTab(tabOrNameOrIndex, confirm)   -> boolean
+   Hub:GetTab(nameOrIndex)  Hub:GetTabs()  Hub:SelectTab(tabOrNameOrIndex)
+
+--------------------------------------------------------------------------------
+ 7. SECTIONS
+--------------------------------------------------------------------------------
+   local root, sec = tab:CreateSection({Name = "Combat", Description = "...", Icon = 123, Expanded = true})
+   Config: Name, Description, Icon, Expanded (default true) / Collapsed.
+   Every element created after CreateSection goes into that section until the next
+   CreateSection or tab:EndSection() / Hub:EndSection({Parent = tab.TabContent}).
+   sec: Frame, Body, Collapse(), Expand(), Toggle(), IsCollapsed(), Destroy()
+
+--------------------------------------------------------------------------------
+ 8. ELEMENTS
+--------------------------------------------------------------------------------
+ Common to every element: Name, Description, Version, Parent (advanced).
+ Every returned object also has :Destroy() and :SetVisible(bool).
+
+ CreateButton
+   Interact      string    Text on the button (default "Execute").
+   Callback      function()
+   Hold          function()    Long-press callback.   HoldDuration (default 0.6).
+   DeleteMode    "none" | "instant" | "confirm"   (button removes itself when clicked)
+   DeleteTitle, DeleteMessage, ConfirmText, OnDelete
+   Returns: {Frame, Button, Label, Set(_, "Name"|"Interact"|"Visible"|"Callback"|"Hold", value)}
+
+ CreateToggle
+   CurrentValue  boolean   Flag  string   Callback  function(state)
+   Hold          function()   HoldDuration
+   Returns: {State(), Set(bool), SetCallback(fn), SetHold(fn), Frame, Button, Label}
+
+ CreateSlider
+   Range {min,max} (or Min / Max)   Increment (default 1)   CurrentValue
+   Suffix string   Flag   Callback function(value)
+   Returns: {Get(), Set(value)}   (Set does not fire the callback)
+   The value box accepts typed numbers.
+
+ CreateDropdown
+   Options {..}   CurrentOption   MultipleOptions boolean   Flag
+   Callback function(option)  -- multi mode: function({[option] = true, ...})
+   Returns: {State(), Set(value), Add(opt), Remove(opt), Clear(), Refresh(list, keepCurrent)}
+
+ CreateInput
+   PlaceholderText   CurrentValue   RemoveTextAfterFocusLost   Flag
+   Callback function(text)   -- fires while typing and on focus lost
+   Returns: {Get(), Set(text), Box, Label}
+
+ CreateKeybind
+   CurrentKeybind  Enum.KeyCode or name string (default F)
+   HoldToInteract  boolean  -- callback(true) on press, callback(false) on release
+   Flag   Callback function()
+   Returns: {Key(), Set(Enum.KeyCode)}
+
+ CreateParagraph   (alias: CreateLabel, CreateText)
+   Title    string
+   Content  string | table
+            string : lines of "Key: Value" (or  key (number) = 12 ).
+            table  : {Key = value, ...}  or  { {Name=, Value=, Max=, Type=, Icon=, Color=,
+                      Pill=, PillColor=, Group=}, ... }
+            Values are auto-formatted: booleans / on / off -> status, "5/10" or Value+Max ->
+            progress bar, "a, b, c" or "a|b" or JSON -> chips, big numbers -> 1.5M, etc.
+   Icon, Copyable (selectable text), Compact, Plain (no parsing), Grid, Pair (default true),
+   Columns, Layout ("list" | "tiles"), Source (Instance; mirrors its attributes live),
+   Search (filter box), Group (true/false), GroupCollapsed, HideEmpty, NoTranslate
+   Returns: frame, titleLabel, rowsFrame, controller
+   controller: Set(title, content), SetTitle, SetContent, SetValue(key, value, extra),
+               Remove(key), Refresh(), Get()
+
+--------------------------------------------------------------------------------
+ 9. SETTINGS TAB HELPERS
+--------------------------------------------------------------------------------
+   Hub:CreateSettingsSection / Toggle / Slider / Dropdown / Button / Paragraph / Input / Keybind
+   Same configuration as the normal elements, but they are placed in the built-in
+   Settings tab. Built-in settings: Information, Language, Theme, UI Toggle Key,
+   Snap to Edges, Snap Distance, Keep Window On Screen, Mobile Anti-Overlap,
+   Show Splash Screen, Reset Window (+ Forget Saved Key when a key system is used).
+
+--------------------------------------------------------------------------------
+ 10. NOTIFICATIONS AND DIALOGS
+--------------------------------------------------------------------------------
+   Hub:Notify({Title = "Hi", Content = "Text", Duration = 3, Image = 10723434711})
+   Hub:Notify("Just text")
+   Hub:ConfirmationAction({
+       Title = "Delete", Message = "Are you sure?",
+       ConfirmText = "Yes", CancelText = "No",
+       OnConfirm = function() end, OnCancel = function() end,
+       Single = false,      -- true = one OK button (information dialog)
+   })
+
+--------------------------------------------------------------------------------
+ 11. WINDOW / UTILITY METHODS
+--------------------------------------------------------------------------------
+   Hub:Show()  Hub:Hide()  Hub:ToggleUI()  Hub:IsVisible() -> boolean
+   Hub:ResetWindow()               -> center the window and restore the default size
+   Hub:SetTheme("Theme Name")
+   Hub:SetLanguage("English")      Hub:GetLanguage()
+   Hub:GetStats()                  -> fps, ping
+   Hub:GetFlag(key)  Hub:SetFlag(key, value)
+   Hub:GetVersion()                -> guiVersion, activeVersion, scriptVersion
+   Hub:GetGuiVersion()  Hub:GetActiveVersion()  Hub:GetScriptVersion()
+   Hub:Destroy()                   -> remove the GUI and disconnect everything
+   Hub:GetStyle()  Hub:GetStyles()  Hub:SetSplashStatus(text)
+
+--------------------------------------------------------------------------------
+ 12. FLAGS AND CONFIG SAVING
+--------------------------------------------------------------------------------
+   Give an element a Flag = "name" and its value is saved automatically and restored
+   on the next launch. Internal flags start with "_" (window size, theme, language,
+   snap options, saved key...). Hub:GetFlag("name") / Hub:SetFlag("name", value).
+
+--------------------------------------------------------------------------------
+ 13. LANGUAGES AND THEMES
+--------------------------------------------------------------------------------
+   Languages: "Default (Script)", "English", "Indonesian". Strings you pass are
+   translated on the fly with a cache; add NoTranslate = true to skip a paragraph.
+   Themes: chosen in Settings > Theme or via Init({Theme = "..."}) / Hub:SetTheme().
+   Examples: "Obsidian Cyber", "Royal Violet", "Golden Noir", "Aurora Teal" ...
+   (nova also has light themes: "Sandstone", "Paper Mint", "Glacier").
+
+--------------------------------------------------------------------------------
+ 14. ARGUMENT ALIASES
+--------------------------------------------------------------------------------
+   Method names are case-insensitive. Common aliases are mapped automatically:
+     title/text/label -> Name        desc/tooltip -> Description
+     onclick/func/action/onchange -> Callback
+     default/value/state -> CurrentValue      id -> Flag
+     items/list/values -> Options             step -> Increment
+   Positional calls also work:
+     tab:CreateButton("Name", function() end)
+     tab:CreateToggle("Name", true, function(v) end)
+     tab:CreateSlider("Name", 0, 100, 50, function(v) end)
+   A failing element never crashes the script: the error is printed with warn() and
+   a harmless Null object is returned.
+
+--------------------------------------------------------------------------------
+ 15. NOTES
+--------------------------------------------------------------------------------
+   * GUI version: functions may require a minimum GUI version (Version = n). Asking for
+     more than the library supports shows a "Version Not Supported" dialog.
+   * Hold-to-delete for tabs is controlled only by the HoldToDelete init option.
+   * Window position / size are stored in the config file when ConfigSaving is on.
+   * Executor functions used when available: writefile/readfile/isfile/isfolder/makefolder
+     (config), setclipboard (key link), request/http_request/HttpGet (translation).
+================================================================================
+]==]
+
 local TweenService = game:GetService("TweenService")
+
 local Players = game:GetService("Players")
+
 local UIS = game:GetService("UserInputService")
+
 local CoreGui = game:GetService("CoreGui")
+
 local TextService = game:GetService("TextService")
+
 local HttpService = game:GetService("HttpService")
+
 local RunService = game:GetService("RunService")
+
 local Stats = game:GetService("Stats")
-local TVersion = 6.9
+local GuiService = game:GetService("GuiService")
+
+local TVersion = 7.0
+
 local GUI_VERSION = 6
+
 local FUNC_VERSION = {}
 
 for _, fname in ipairs({
@@ -242,12 +592,19 @@ for en, id in pairs(PRESET.id) do
 end
 
 local transCache = {}
+
 local transDirty = false
+
 local translatables = {}
+
 local transQueue = {}
+
 local transWorking = false
+
 local transBackoff = 0
+
 local transEmail = nil
+
 local transSource = "Autodetect"
 
 local function httpFetch(url)
@@ -2227,8 +2584,165 @@ local function installShared(obj, hooks)
 		return c
 	end
 
+	function obj:_viewport()
+		local cam = workspace.CurrentCamera
+		return cam and cam.ViewportSize or Vector2.new(1280, 720)
+	end
+
+	function obj:_isMobile()
+		local vp = self:_viewport()
+		return UIS.TouchEnabled and (not UIS.KeyboardEnabled or vp.X < 900)
+	end
+
+	function obj:_insets()
+		local top = 0
+		pcall(function() top = GuiService:GetGuiInset().Y end)
+		local m = self:_isMobile() and 4 or 0
+		return {l = m, t = top + m, r = m, b = m}
+	end
+
+	function obj:_pad()
+		return self._edgePad or {l = 12, t = 12, r = 12, b = 12}
+	end
+
 	function obj:_limits()
-		return self._minSize.X, self._minSize.Y, self._maxSize.X, self._maxSize.Y, self._initSize.X, self._initSize.Y
+		local minW, minH = self._minSize.X, self._minSize.Y
+		local maxW, maxH = self._maxSize.X, self._maxSize.Y
+		local initW, initH = self._initSize.X, self._initSize.Y
+		local o = self._wopts or {}
+		if o.clamp ~= false or (o.mobileFit ~= false and self:_isMobile()) then
+			local vp, ins, pad = self:_viewport(), self:_insets(), self:_pad()
+			local availW = vp.X - ins.l - ins.r + pad.l + pad.r
+			local availH = vp.Y - ins.t - ins.b + pad.t + pad.b
+			maxW, maxH = math.min(maxW, availW), math.min(maxH, availH)
+			initW, initH = math.min(initW, maxW), math.min(initH, maxH)
+			minW, minH = math.min(minW, maxW), math.min(minH, maxH)
+		end
+		return minW, minH, maxW, maxH, initW, initH
+	end
+
+	-- Clamp (and optionally snap) a window rectangle to the visible screen.
+	function obj:_clampXY(x, y, w, h, snap)
+		local o = self._wopts or {}
+		local vp, ins, pad = self:_viewport(), self:_insets(), self:_pad()
+		local minX, minY = ins.l - pad.l, ins.t - pad.t
+		local maxX, maxY = vp.X - ins.r - w + pad.r, vp.Y - ins.b - h + pad.b
+		if snap and o.snap ~= false then
+			local d = o.snapDist or 12
+			local cx, cy = math.floor((vp.X - w) / 2), math.floor((vp.Y - h) / 2)
+			if math.abs(x - minX) <= d then x = minX
+			elseif math.abs(x - maxX) <= d then x = maxX
+			elseif math.abs(x - cx) <= d then x = cx end
+			if math.abs(y - minY) <= d then y = minY
+			elseif math.abs(y - maxY) <= d then y = maxY
+			elseif math.abs(y - cy) <= d then y = cy end
+		end
+		if o.clamp ~= false then
+			x = (maxX < minX) and minX or math.clamp(x, minX, maxX)
+			y = (maxY < minY) and minY or math.clamp(y, minY, maxY)
+		end
+		return math.floor(x + 0.5), math.floor(y + 0.5)
+	end
+
+	function obj:_applyClamp(animate)
+		local S = self.Shadow
+		if not S or not S.Parent or self._animating or not S.Visible then return end
+		local x, y = S.AbsolutePosition.X, S.AbsolutePosition.Y
+		local nx, ny = self:_clampXY(x, y, S.AbsoluteSize.X, S.AbsoluteSize.Y, false)
+		if nx ~= x or ny ~= y then
+			local pos = UDim2.new(0, nx, 0, ny)
+			if animate then smoothTween(S, {Position = pos}, 0.2) else S.Position = pos end
+		end
+	end
+
+	function obj:_fitNotifHolder()
+		local H = self.NotifHolder
+		if not H or not H.Parent then return end
+		self._notifW = self._notifW or H.Size.X.Offset
+		local vp = self:_viewport()
+		local w = math.min(self._notifW, vp.X - 24)
+		local topAnchor = H.AnchorPoint.Y == 0
+		local fit = (self._wopts or {}).mobileFit ~= false and self:_isMobile()
+		local extra = (topAnchor and fit) and self:_insets().t or 0
+		H.Size = UDim2.new(0, w, 1, -(24 + extra))
+		if topAnchor then
+			H.Position = UDim2.new(H.Position.X.Scale, H.Position.X.Offset, 0, 12 + extra)
+		end
+	end
+
+	function obj:_refit()
+		local S = self.Shadow
+		if not S or not S.Parent or not S.Visible or self._animating then return end
+		local minW, minH, maxW, maxH = self:_limits()
+		local w = math.clamp(S.AbsoluteSize.X, minW, maxW)
+		local h = self._minimized and S.AbsoluteSize.Y or math.clamp(S.AbsoluteSize.Y, minH, maxH)
+		if w ~= S.AbsoluteSize.X or h ~= S.AbsoluteSize.Y then
+			S.Size = UDim2.new(0, w, 0, h)
+		end
+		self:_applyClamp(false)
+		self:_fitNotifHolder()
+	end
+
+	function obj:_syncToggleVis()
+		local b = self.ToggleBtn
+		if not b then return end
+		local want = self._toggleWanted ~= false
+		if self._gating then want = false end
+		local o = self._wopts or {}
+		if want and self._open and o.mobileFit ~= false and self:_isMobile() then want = false end
+		b.Visible = want
+	end
+
+	function obj:ResetWindow()
+		local S = self.Shadow
+		if not S or not S.Parent then return false end
+		if self._minimized then self:_setMinimized(false) end
+		local _, _, _, _, w, h = self:_limits()
+		local vp = self:_viewport()
+		local pos = UDim2.new(0, math.floor((vp.X - w) / 2), 0, math.floor((vp.Y - h) / 2))
+		smoothTween(S, {Size = UDim2.new(0, w, 0, h), Position = pos}, 0.3)
+		if self._savedFlags then
+			self._savedFlags["_WindowWidth"] = w
+			self._savedFlags["_WindowHeight"] = h
+			if self._saveConfig then pcall(function() self:_saveConfig() end) end
+		end
+		return true
+	end
+
+	function obj:_initWindowTools()
+		self._notifW = nil
+		self._kbPrev = nil
+		local S = self.Shadow
+		if not S then return end
+		self:_conn(S:GetPropertyChangedSignal("AbsoluteSize"), function()
+			if (self._wopts or {}).clamp ~= false then self:_applyClamp(false) end
+		end)
+		local cam = workspace.CurrentCamera
+		if cam then
+			self:_conn(cam:GetPropertyChangedSignal("ViewportSize"), function() self:_refit() end)
+		end
+		-- Mobile: lift the window above the on-screen keyboard while typing.
+		self:_conn(UIS.TextBoxFocused, function(box)
+			local o = self._wopts or {}
+			local W = self.Shadow
+			if o.mobileFit == false or not self:_isMobile() or not W or not W.Visible then return end
+			if not box:IsDescendantOf(W) then return end
+			local vp = self:_viewport()
+			if W.AbsolutePosition.Y + W.AbsoluteSize.Y <= vp.Y * 0.5 then return end
+			if not self._kbPrev then
+				self._kbPrev = UDim2.new(0, W.AbsolutePosition.X, 0, W.AbsolutePosition.Y)
+			end
+			local ins, pad = self:_insets(), self:_pad()
+			smoothTween(W, {Position = UDim2.new(0, W.AbsolutePosition.X, 0, ins.t - pad.t)}, 0.2)
+		end)
+		self:_conn(UIS.TextBoxFocusReleased, function()
+			local prev = self._kbPrev
+			if not prev then return end
+			self._kbPrev = nil
+			local W = self.Shadow
+			if W and W.Parent then smoothTween(W, {Position = prev}, 0.2) end
+		end)
+		self:_fitNotifHolder()
 	end
 
 	function obj:_savedSizeOrDefault()
@@ -2303,7 +2817,8 @@ local function installShared(obj, hooks)
 		self:_conn(UIS.InputChanged, function(input)
 			if input == dragInput and dragging then
 				local delta = input.Position - dragStart
-				Shadow.Position = UDim2.new(0, startPos.X.Offset + delta.X, 0, startPos.Y.Offset + delta.Y)
+				local nx, ny = self:_clampXY(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y, Shadow.AbsoluteSize.X, Shadow.AbsoluteSize.Y, true)
+				Shadow.Position = UDim2.new(0, nx, 0, ny)
 			end
 		end)
 	end
@@ -3730,7 +4245,7 @@ Styles.bulb = function()
 		setPalette(themeDef)
 		self._themeName = themeDef.Name
 
-		self._holdDelete = toBool(self._savedFlags["_HoldDelete"], toBool(config.HoldToDelete, true))
+		self._holdDelete = toBool(config.HoldToDelete, true)
 		self._holdTime = math.max(0.2, toNum(config.HoldDeleteTime, 0.8))
 		self._resizable = toBool(config.Resizable, true)
 		self._searchEnabled = toBool(config.Search, true)
@@ -4127,15 +4642,6 @@ Styles.bulb = function()
 			CurrentKeybind = toggleKey,
 			Flag = "_ToggleKey",
 			Callback = function() BulbGui:_toggleWindow() end
-		})
-		self:CreateSettingsToggle({
-			Name = "Hold Tab to Delete",
-			Description = "Hold a tab button to delete it",
-			CurrentValue = self._holdDelete,
-			Flag = "_HoldDelete",
-			Callback = function(v)
-				BulbGui._holdDelete = v and true or false
-			end
 		})
 
 		if toBool(config.StartHidden, false) then
@@ -6861,15 +7367,6 @@ Styles.nova = function()
 			Flag = "_ToggleKey",
 			Callback = function() BulbGui:_toggleWindow() end
 		})
-		self:CreateSettingsToggle({
-			Name = "Hold Tab to Delete",
-			Description = "Hold a tab button to delete it",
-			CurrentValue = self._holdDelete,
-			Flag = "_HoldDelete",
-			Callback = function(v)
-				BulbGui._holdDelete = v and true or false
-			end
-		})
 	end
 
 	function BulbGui:_startLoops(Shadow)
@@ -6968,7 +7465,7 @@ Styles.nova = function()
 		self._themeName = themeDef.Name
 		self._savedFlags["_Theme"] = themeDef.Name
 
-		self._holdDelete = toBool(self._savedFlags["_HoldDelete"], toBool(config.HoldToDelete, true))
+		self._holdDelete = toBool(config.HoldToDelete, true)
 		self._holdTime = math.max(0.2, toNum(config.HoldDeleteTime, 0.8))
 		self._resizable = toBool(config.Resizable, true)
 		self._searchEnabled = toBool(config.Search, true)
@@ -9691,7 +10188,7 @@ Styles.jh = function()
 		setPalette(themeDef)
 		self._themeName = themeDef.Name
 
-		self._holdDelete = toBool(self._savedFlags["_HoldDelete"], toBool(config.HoldToDelete, true))
+		self._holdDelete = toBool(config.HoldToDelete, true)
 		self._holdTime = math.max(0.2, toNum(config.HoldDeleteTime, 0.8))
 		self._resizable = toBool(config.Resizable, true)
 		self._searchEnabled = toBool(config.Search, true)
@@ -12160,7 +12657,7 @@ Styles.luzara = function()
 		setPalette(themeDef)
 		self._themeName = themeDef.Name
 
-		self._holdDelete = toBool(self._savedFlags["_HoldDelete"], toBool(config.HoldToDelete, true))
+		self._holdDelete = toBool(config.HoldToDelete, true)
 		self._holdTime = math.max(0.2, toNum(config.HoldDeleteTime, 0.8))
 		self._resizable = toBool(config.Resizable, true)
 		self._searchEnabled = toBool(config.Search, true)
@@ -12446,15 +12943,6 @@ Styles.luzara = function()
 			CurrentKeybind = toggleKey,
 			Flag = "_ToggleKey",
 			Callback = function() BulbGui:_toggleWindow() end
-		})
-		self:CreateSettingsToggle({
-			Name = "Hold Tab to Delete",
-			Description = "Hold a tab button to delete it",
-			CurrentValue = self._holdDelete,
-			Flag = "_HoldDelete",
-			Callback = function(v)
-				BulbGui._holdDelete = v and true or false
-			end
 		})
 
 		if toBool(config.StartHidden, false) then
@@ -14881,7 +15369,7 @@ Styles.luaCxre = function()
 		setPalette(themeDef)
 		self._themeName = themeDef.Name
 
-		self._holdDelete = toBool(self._savedFlags["_HoldDelete"], toBool(config.HoldToDelete, true))
+		self._holdDelete = toBool(config.HoldToDelete, true)
 		self._holdTime = math.max(0.2, toNum(config.HoldDeleteTime, 0.8))
 		self._resizable = toBool(config.Resizable, true)
 		self._searchEnabled = toBool(config.Search, true)
@@ -16653,6 +17141,551 @@ Styles.luaCxre = function()
 	return BulbGui
 end
 
+-- ============================================================================
+-- Startup helpers: option parsing, key system, splash screen, window tools
+-- ============================================================================
+
+local function trimStr(s)
+	return (tostring(s):match("^%s*(.-)%s*$"))
+end
+
+local function lowerMap(t)
+	local m = {}
+	if type(t) == "table" then
+		for k, v in pairs(t) do
+			if type(k) == "string" then
+				m[string.lower((k:gsub("[%s_]", "")))] = v
+			end
+		end
+	end
+	return m
+end
+
+local STYLE_DEFAULT_NAME = {
+	bulb = "BulbGui", luaCxre = "LuaCxre", luzara = "LuzaraGui", nova = "NovaGui", jh = "JHGui",
+}
+
+local function gatePalette()
+	local function c(k, d)
+		local v = T[k]
+		if typeof(v) == "Color3" then return v end
+		return d
+	end
+	local bg = c("bg950", c("bg", Color3.fromRGB(10, 10, 14)))
+	return {
+		bg = bg,
+		panel = c("bg850", c("surface", Color3.fromRGB(22, 22, 30))),
+		line = c("border", c("line", Color3.fromRGB(50, 50, 64))),
+		acc = c("acc", Color3.fromRGB(80, 160, 255)),
+		acc2 = c("acc2", c("acc", Color3.fromRGB(120, 120, 255))),
+		text = c("text", Color3.fromRGB(235, 235, 240)),
+		dim = c("dim", Color3.fromRGB(150, 150, 165)),
+		ok = c("ok", Color3.fromRGB(52, 211, 153)),
+		red = c("red", Color3.fromRGB(244, 63, 94)),
+		onAcc = c("onAcc", bg),
+	}
+end
+
+local function plainStroke(inst, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness or 1
+	s.Transparency = transparency or 0
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = inst
+	return s
+end
+
+local function plainLabel(parent, props, color)
+	local L = Instance.new("TextLabel")
+	L.BackgroundTransparency = 1
+	L.BorderSizePixel = 0
+	L.TextColor3 = color
+	for k, v in pairs(props) do L[k] = v end
+	L.Parent = parent
+	return L
+end
+
+-- ---------------------------------------------------------------- key system
+local function normalizeKeySystem(v)
+	if v == nil or v == false then return nil end
+	local ks = {keys = {}, saveKey = true, maxAttempts = 0, caseSensitive = true}
+	local t = type(v)
+	if t == "string" then
+		if trimStr(v) == "" then return nil end
+		ks.keys[1] = v
+	elseif t == "function" then
+		ks.validate = v
+	elseif t == "table" then
+		local m = lowerMap(v)
+		for _, k in ipairs(v) do ks.keys[#ks.keys + 1] = tostring(k) end
+		local keys = m.keys
+		if keys == nil then keys = m.key end
+		if type(keys) == "string" then
+			ks.keys[#ks.keys + 1] = keys
+		elseif type(keys) == "table" then
+			for _, k in ipairs(keys) do ks.keys[#ks.keys + 1] = tostring(k) end
+		end
+		local fn = m.validate or m.check or m.callback or m.validator
+		if type(fn) == "function" then ks.validate = fn end
+		if m.title ~= nil then ks.title = tostring(m.title) end
+		if m.subtitle ~= nil then ks.subtitle = tostring(m.subtitle) end
+		local note = m.note or m.description
+		if note ~= nil then ks.note = tostring(note) end
+		local link = m.link or m.getkeylink or m.url or m.keylink
+		if link ~= nil then ks.link = tostring(link) end
+		if m.savekey ~= nil then ks.saveKey = toBool(m.savekey, true) end
+		ks.maxAttempts = math.max(0, math.floor(toNum(m.maxattempts, 0)))
+		if m.casesensitive ~= nil then ks.caseSensitive = toBool(m.casesensitive, true) end
+	else
+		return nil
+	end
+	if #ks.keys == 0 and not ks.validate then return nil end
+	return ks
+end
+
+-- returns ok(boolean), message(string|nil)
+local function checkKey(ks, input)
+	input = trimStr(input or "")
+	if input == "" then return false end
+	if ks.validate then
+		local ok, r, msg = pcall(ks.validate, input)
+		if ok and r then return true end
+		if ok and type(msg) == "string" then return false, msg end
+	end
+	for _, k in ipairs(ks.keys) do
+		local want = trimStr(k)
+		if ks.caseSensitive then
+			if input == want then return true end
+		elseif string.lower(input) == string.lower(want) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Blocks until the user finishes. returns passed(boolean), keyText(string|nil)
+local function runKeyGate(ks, name, iconId)
+	local pal = gatePalette()
+	local mobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+	local done, result, keyText, busy, attempts = false, false, nil, false, 0
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "HubGuiKey"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 1000
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = CoreGui
+
+	local overlay = Instance.new("Frame")
+	overlay.Size = UDim2.new(1, 0, 1, 0)
+	overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+	overlay.BackgroundTransparency = 1
+	overlay.BorderSizePixel = 0
+	overlay.Active = true
+	overlay.Parent = gui
+	smoothTween(overlay, {BackgroundTransparency = 0.4}, 0.25)
+
+	local cardW = 340
+	local noteH = 0
+	if ks.note and ks.note ~= "" then
+		local ok, sz = pcall(function()
+			return TextService:GetTextSize(ks.note, 12, Enum.Font.Gotham, Vector2.new(cardW - 40, 1000))
+		end)
+		noteH = (ok and sz.Y or 28) + 8
+	end
+	local boxY = 76 + noteH
+	local statusY = boxY + 44
+	local btnY = statusY + 24
+	local cardH = btnY + 38 + 20
+
+	local card = Instance.new("CanvasGroup")
+	card.Size = UDim2.new(0, cardW, 0, cardH)
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.new(0.5, 0, mobile and 0.4 or 0.5, 0)
+	card.BackgroundColor3 = pal.panel
+	card.BorderSizePixel = 0
+	card.GroupTransparency = 1
+	card.Parent = overlay
+	corner(card, 16)
+	plainStroke(card, pal.line, 1)
+	local cardScale = Instance.new("UIScale")
+	cardScale.Scale = 0.9
+	cardScale.Parent = card
+	TweenService:Create(cardScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+	smoothTween(card, {GroupTransparency = 0}, 0.25)
+
+	local topLine = Instance.new("Frame")
+	topLine.Size = UDim2.new(1, 0, 0, 3)
+	topLine.BackgroundColor3 = Color3.new(1, 1, 1)
+	topLine.BorderSizePixel = 0
+	topLine.Parent = card
+	local tg = Instance.new("UIGradient")
+	tg.Color = ColorSequence.new(pal.acc, pal.acc2)
+	tg.Parent = topLine
+
+	local icon = Instance.new("ImageLabel")
+	icon.Size = UDim2.new(0, 36, 0, 36)
+	icon.Position = UDim2.new(0, 20, 0, 22)
+	icon.BackgroundTransparency = 1
+	icon.Image = "rbxassetid://" .. tostring(iconId or "10723434711")
+	if not iconId then icon.ImageColor3 = pal.acc end
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Parent = card
+
+	plainLabel(card, {
+		Size = UDim2.new(1, -86, 0, 20), Position = UDim2.new(0, 66, 0, 22), Text = ks.title or name,
+		Font = Enum.Font.GothamBold, TextSize = 16, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, pal.text)
+	plainLabel(card, {
+		Size = UDim2.new(1, -86, 0, 14), Position = UDim2.new(0, 66, 0, 44), Text = ks.subtitle or "Key System",
+		Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, pal.dim)
+	if noteH > 0 then
+		plainLabel(card, {
+			Size = UDim2.new(1, -40, 0, noteH - 8), Position = UDim2.new(0, 20, 0, 70), Text = ks.note,
+			Font = Enum.Font.Gotham, TextSize = 12, TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+		}, pal.dim)
+	end
+
+	local boxFrame = Instance.new("Frame")
+	boxFrame.Size = UDim2.new(1, -40, 0, 36)
+	boxFrame.Position = UDim2.new(0, 20, 0, boxY)
+	boxFrame.BackgroundColor3 = pal.bg
+	boxFrame.BorderSizePixel = 0
+	boxFrame.Parent = card
+	corner(boxFrame, 8)
+	local boxStroke = plainStroke(boxFrame, pal.line, 1)
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, -20, 1, 0)
+	box.Position = UDim2.new(0, 10, 0, 0)
+	box.BackgroundTransparency = 1
+	box.Text = ""
+	box.PlaceholderText = "Enter your key..."
+	box.PlaceholderColor3 = pal.dim
+	box.TextColor3 = pal.text
+	box.Font = Enum.Font.Code
+	box.TextSize = 13
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box.ClearTextOnFocus = false
+	box.Parent = boxFrame
+	box.Focused:Connect(function() smoothTween(boxStroke, {Color = pal.acc}, 0.15) end)
+	box.FocusLost:Connect(function() smoothTween(boxStroke, {Color = pal.line}, 0.15) end)
+
+	local status = plainLabel(card, {
+		Size = UDim2.new(1, -40, 0, 16), Position = UDim2.new(0, 20, 0, statusY), Text = "",
+		Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, pal.dim)
+	local function setStatus(text, color)
+		status.Text = text
+		status.TextColor3 = color or pal.dim
+	end
+	if ks.link then setStatus("Need a key? Press \"Get Key\".", pal.dim) end
+
+	local btnRow = Instance.new("Frame")
+	btnRow.Size = UDim2.new(1, -40, 0, 38)
+	btnRow.Position = UDim2.new(0, 20, 0, btnY)
+	btnRow.BackgroundTransparency = 1
+	btnRow.Parent = card
+	local rowLayout = Instance.new("UIListLayout")
+	rowLayout.FillDirection = Enum.FillDirection.Horizontal
+	rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	rowLayout.Padding = UDim.new(0, 8)
+	rowLayout.Parent = btnRow
+	local count = ks.link and 3 or 2
+
+	local function makeBtn(text, order, primary)
+		local B = Instance.new("TextButton")
+		B.Size = UDim2.new(1 / count, -(8 * (count - 1)) / count, 1, 0)
+		B.LayoutOrder = order
+		B.Text = text
+		B.Font = Enum.Font.GothamBold
+		B.TextSize = 13
+		B.AutoButtonColor = false
+		B.BorderSizePixel = 0
+		B.BackgroundColor3 = primary and pal.acc or pal.bg
+		B.TextColor3 = primary and pal.onAcc or pal.text
+		B.Parent = btnRow
+		corner(B, 9)
+		if not primary then plainStroke(B, pal.line, 1) end
+		local base = B.BackgroundColor3
+		B.MouseEnter:Connect(function()
+			smoothTween(B, {BackgroundColor3 = primary and base:Lerp(Color3.new(1, 1, 1), 0.15) or base:Lerp(pal.acc, 0.2)}, 0.12)
+		end)
+		B.MouseLeave:Connect(function() smoothTween(B, {BackgroundColor3 = base}, 0.12) end)
+		return B
+	end
+
+	local cancelBtn = makeBtn("Cancel", 1, false)
+	local linkBtn = ks.link and makeBtn("Get Key", 2, false) or nil
+	local verifyBtn = makeBtn("Verify", 3, true)
+
+	local function finish(res)
+		if done then return end
+		result = res
+		done = true
+		smoothTween(overlay, {BackgroundTransparency = 1}, 0.2)
+		smoothTween(card, {GroupTransparency = 1}, 0.2)
+		task.delay(0.3, function() pcall(function() gui:Destroy() end) end)
+	end
+
+	local function shake()
+		task.spawn(function()
+			for i = 1, 6 do
+				if not card.Parent then return end
+				card.Position = UDim2.new(0.5, (i % 2 == 0 and 7 or -7), mobile and 0.4 or 0.5, 0)
+				task.wait(0.04)
+			end
+			if card.Parent then card.Position = UDim2.new(0.5, 0, mobile and 0.4 or 0.5, 0) end
+		end)
+	end
+
+	local function submit()
+		if busy or done then return end
+		if trimStr(box.Text) == "" then
+			setStatus("Please enter your key.", pal.red)
+			return
+		end
+		busy = true
+		verifyBtn.Text = "Checking..."
+		local ok, msg = checkKey(ks, box.Text)
+		busy = false
+		verifyBtn.Text = "Verify"
+		if done then return end
+		if ok then
+			keyText = trimStr(box.Text)
+			setStatus("Key accepted!", pal.ok)
+			task.delay(0.45, function() finish(true) end)
+		else
+			attempts += 1
+			if ks.maxAttempts > 0 and attempts >= ks.maxAttempts then
+				setStatus("Too many attempts.", pal.red)
+				task.delay(0.8, function() finish(false) end)
+			else
+				setStatus(msg or ("Invalid key. (attempt " .. attempts .. ")"), pal.red)
+				shake()
+			end
+		end
+	end
+
+	verifyBtn.MouseButton1Click:Connect(submit)
+	box.FocusLost:Connect(function(enter) if enter then submit() end end)
+	cancelBtn.MouseButton1Click:Connect(function() finish(false) end)
+	if linkBtn then
+		linkBtn.MouseButton1Click:Connect(function()
+			local copied = false
+			if type(setclipboard) == "function" then
+				copied = pcall(setclipboard, ks.link)
+			end
+			setStatus(copied and "Link copied to clipboard." or ks.link, pal.ok)
+		end)
+	end
+
+	repeat task.wait(0.1) until done or not gui.Parent
+	return result, keyText
+end
+
+-- ------------------------------------------------------------- splash screen
+local function createSplash(title, subtitle, iconId)
+	local pal = gatePalette()
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "HubGuiSplash"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 999
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = CoreGui
+
+	local overlay = Instance.new("Frame")
+	overlay.Size = UDim2.new(1, 0, 1, 0)
+	overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+	overlay.BackgroundTransparency = 1
+	overlay.BorderSizePixel = 0
+	overlay.Active = true
+	overlay.Parent = gui
+	smoothTween(overlay, {BackgroundTransparency = 0.45}, 0.3)
+
+	local card = Instance.new("CanvasGroup")
+	card.Size = UDim2.new(0, 320, 0, 176)
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.new(0.5, 0, 0.5, 0)
+	card.BackgroundColor3 = pal.panel
+	card.BorderSizePixel = 0
+	card.GroupTransparency = 1
+	card.Parent = overlay
+	corner(card, 16)
+	plainStroke(card, pal.line, 1)
+	local scale = Instance.new("UIScale")
+	scale.Scale = 0.9
+	scale.Parent = card
+	TweenService:Create(scale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+	smoothTween(card, {GroupTransparency = 0}, 0.3)
+
+	local topLine = Instance.new("Frame")
+	topLine.Size = UDim2.new(1, 0, 0, 3)
+	topLine.BackgroundColor3 = Color3.new(1, 1, 1)
+	topLine.BorderSizePixel = 0
+	topLine.Parent = card
+	local tg = Instance.new("UIGradient")
+	tg.Color = ColorSequence.new(pal.acc, pal.acc2)
+	tg.Parent = topLine
+
+	local icon = Instance.new("ImageLabel")
+	icon.Size = UDim2.new(0, 44, 0, 44)
+	icon.Position = UDim2.new(0.5, 0, 0, 22)
+	icon.AnchorPoint = Vector2.new(0.5, 0)
+	icon.BackgroundTransparency = 1
+	icon.Image = "rbxassetid://" .. tostring(iconId or "10723434711")
+	if not iconId then icon.ImageColor3 = pal.acc end
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Parent = card
+	TweenService:Create(icon, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{Size = UDim2.new(0, 50, 0, 50)}):Play()
+
+	plainLabel(card, {
+		Size = UDim2.new(1, -32, 0, 26), Position = UDim2.new(0, 16, 0, 78), Text = title,
+		Font = Enum.Font.GothamBold, TextSize = 20, TextTruncate = Enum.TextTruncate.AtEnd,
+	}, pal.text)
+	plainLabel(card, {
+		Size = UDim2.new(1, -32, 0, 16), Position = UDim2.new(0, 16, 0, 106), Text = subtitle,
+		Font = Enum.Font.Gotham, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd,
+	}, pal.dim)
+
+	local track = Instance.new("Frame")
+	track.Size = UDim2.new(1, -48, 0, 6)
+	track.Position = UDim2.new(0, 24, 0, 134)
+	track.BackgroundColor3 = pal.line
+	track.BorderSizePixel = 0
+	track.Parent = card
+	corner(track, 3)
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new(0, 0, 1, 0)
+	fill.BackgroundColor3 = Color3.new(1, 1, 1)
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+	corner(fill, 3)
+	local fg = Instance.new("UIGradient")
+	fg.Color = ColorSequence.new(pal.acc, pal.acc2)
+	fg.Parent = fill
+
+	local statusLbl = plainLabel(card, {
+		Size = UDim2.new(1, -32, 0, 14), Position = UDim2.new(0, 16, 0, 148), Text = "Initializing...",
+		Font = Enum.Font.Code, TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd,
+	}, pal.dim)
+
+	local sp = {gui = gui, custom = false}
+	function sp.SetStatus(text) statusLbl.Text = tostring(text) end
+	function sp.SetProgress(p, dur)
+		TweenService:Create(fill, TweenInfo.new(dur or 0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+			{Size = UDim2.new(math.clamp(p, 0, 1), 0, 1, 0)}):Play()
+	end
+	function sp.Close()
+		smoothTween(card, {GroupTransparency = 1}, 0.3)
+		smoothTween(overlay, {BackgroundTransparency = 1}, 0.3)
+		TweenService:Create(scale, TweenInfo.new(0.3, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {Scale = 1.05}):Play()
+		task.delay(0.35, function() pcall(function() gui:Destroy() end) end)
+	end
+	function sp.Destroy() pcall(function() gui:Destroy() end) end
+	return sp
+end
+
+-- ------------------------------------------------------- window tools install
+local function installTools(obj)
+	if not obj._toolsWrapped then
+		obj._toolsWrapped = true
+		local origLauncher, origShow = obj._updateLauncher, obj._showWindow
+		obj._updateLauncher = function(self, ...)
+			origLauncher(self, ...)
+			self:_syncToggleVis()
+		end
+		obj._showWindow = function(self, ...)
+			origShow(self, ...)
+			task.delay(0.5, function()
+				if self.Shadow and self.Shadow.Parent and self.Shadow.Visible and (self._wopts or {}).clamp ~= false then
+					self:_applyClamp(true)
+					self:_fitNotifHolder()
+				end
+			end)
+		end
+	end
+	obj:_initWindowTools()
+end
+
+-- Settings tab entries for the window tools (placed in the Settings tab).
+local function buildToolSettings(obj, wopts, ks)
+	obj:CreateSettingsToggle({
+		Name = "Snap to Edges",
+		Description = "Window sticks to screen edges and center while dragging",
+		CurrentValue = wopts.snap,
+		Flag = "_SnapEdges",
+		Callback = function(v) wopts.snap = v and true or false end,
+	})
+	obj:CreateSettingsSlider({
+		Name = "Snap Distance",
+		Description = "How close to an edge before snapping",
+		Range = {4, 40},
+		Increment = 1,
+		CurrentValue = wopts.snapDist,
+		Suffix = " px",
+		Flag = "_SnapDistance",
+		Callback = function(v) wopts.snapDist = v end,
+	})
+	obj:CreateSettingsToggle({
+		Name = "Keep Window On Screen",
+		Description = "Prevent the window from leaving the visible screen",
+		CurrentValue = wopts.clamp,
+		Flag = "_ClampWindow",
+		Callback = function(v)
+			wopts.clamp = v and true or false
+			if wopts.clamp then obj:_refit() end
+		end,
+	})
+	obj:CreateSettingsToggle({
+		Name = "Mobile Anti-Overlap",
+		Description = "Touch devices: fit screen, lift above keyboard, hide launcher while open",
+		CurrentValue = wopts.mobileFit,
+		Flag = "_MobileFit",
+		Callback = function(v)
+			wopts.mobileFit = v and true or false
+			obj:_syncToggleVis()
+			obj:_refit()
+		end,
+	})
+	obj:CreateSettingsToggle({
+		Name = "Show Splash Screen",
+		Description = "Loading screen on startup (applies next launch)",
+		CurrentValue = toBool(obj._savedFlags and obj._savedFlags["_Splash"], true),
+		Flag = "_Splash",
+		Callback = function() end,
+	})
+	obj:CreateSettingsButton({
+		Name = "Reset Window",
+		Description = "Center the window and restore the default size",
+		Interact = "Reset",
+		Callback = function() obj:ResetWindow() end,
+	})
+	if ks and ks.saveKey then
+		obj:CreateSettingsButton({
+			Name = "Forget Saved Key",
+			Description = "Ask for the key again on the next launch",
+			Interact = "Forget",
+			Callback = function()
+				if obj._savedFlags then
+					obj._savedFlags["_SavedKey"] = nil
+					if obj._saveConfig then pcall(function() obj:_saveConfig() end) end
+				end
+				obj:Notify({Title = "Key", Content = "Saved key removed.", Duration = 2})
+			end,
+		})
+	end
+end
+
 local Hub = {}
 Hub.__hub = true
 Hub.Version = TVersion
@@ -16690,13 +17723,13 @@ function Hub:Init(config)
 	elseif type(config) ~= "table" then
 		config = {}
 	end
-	local requested = config.Style
-	if requested == nil then requested = config.style end
-	if requested == nil then requested = config.Skin end
-	if requested == nil then requested = config.UIStyle end
+	local cm = lowerMap(config)
+	local requested = cm.style
+	if requested == nil then requested = cm.skin end
+	if requested == nil then requested = cm.uistyle end
 	local name, known = resolveStyle(requested)
 	if requested ~= nil and not known then
-		warn("[HubGui] Style '" .. tostring(requested) .. "' tidak dikenal, memakai 'bulb'. Pilihan: bulb, luaCxre, luzara, nova, jh")
+		warn("[HubGui] Unknown style '" .. tostring(requested) .. "', using 'bulb'. Options: bulb, luaCxre, luzara, nova, jh")
 	end
 	local prev = rawget(Hub, "_active")
 	if prev then
@@ -16704,16 +17737,137 @@ function Hub:Init(config)
 		pcall(function() prev:Destroy() end)
 	end
 	pcall(function()
-		local old = CoreGui:FindFirstChild("HubGui")
-		if old then old:Destroy() end
+		for _, n in ipairs({"HubGui", "HubGuiSplash", "HubGuiKey"}) do
+			local old = CoreGui:FindFirstChild(n)
+			if old then old:Destroy() end
+		end
 	end)
+
+	local token = {}
+	Hub._token = token
+	Hub._splash = nil
+
 	local obj = getStyle(name)
 	BulbGui = obj
 	obj._activate()
 	Hub._active = obj
 	Hub._style = name
-	obj:Init(config)
+
+	local displayName = tostring(config.Name or cm.name or STYLE_DEFAULT_NAME[name] or "HubGui")
+	local ks = normalizeKeySystem(cm.keysystem)
+
+	local wopts = {
+		snap = toBool(cm.snaptoedges, true),
+		snapDist = math.clamp(toNum(cm.snapdistance, 12), 2, 60),
+		clamp = toBool(cm.clampwindow, true),
+		mobileFit = toBool(cm.mobileantioverlap, true),
+	}
+	obj._wopts = wopts
+	obj._edgePad = (name == "luzara") and {l = 0, t = 0, r = 8, b = 8} or {l = 12, t = 12, r = 12, b = 12}
+
+	-- The skin builds the window; the "loaded" toast is shown later, after key + splash.
+	local cfg = table.clone(config)
+	cfg.LoadedNotification = false
+	obj._gating = true
+	obj:Init(cfg)
+	if not obj.Shadow then return Hub end
+
+	local flags = obj._savedFlags or {}
+	if flags._SnapEdges ~= nil then wopts.snap = toBool(flags._SnapEdges, wopts.snap) end
+	if flags._SnapDistance ~= nil then wopts.snapDist = math.clamp(toNum(flags._SnapDistance, wopts.snapDist), 2, 60) end
+	if flags._ClampWindow ~= nil then wopts.clamp = toBool(flags._ClampWindow, wopts.clamp) end
+	if flags._MobileFit ~= nil then wopts.mobileFit = toBool(flags._MobileFit, wopts.mobileFit) end
+
+	local startHidden = toBool(cm.starthidden, false)
+	obj._toggleWanted = toBool(cm.togglebutton, true)
+	if obj.ToggleBtn then obj.ToggleBtn.Visible = false end
+	obj.Shadow.Visible = false
+	obj._open = false
+
+	installTools(obj)
+	buildToolSettings(obj, wopts, ks)
+
+	-- ---------------------------------------------------------------- key gate
+	if ks then
+		local passed = false
+		if ks.saveKey and type(flags._SavedKey) == "string" and flags._SavedKey ~= "" then
+			passed = checkKey(ks, flags._SavedKey) == true
+		end
+		if not passed then
+			local ok, keyText = runKeyGate(ks, displayName, config.Icon)
+			passed = ok == true
+			if Hub._token ~= token then return Hub end
+			if passed and ks.saveKey and keyText then
+				flags._SavedKey = keyText
+				if obj._saveConfig then pcall(function() obj:_saveConfig() end) end
+			end
+		end
+		if not passed then
+			pcall(function() obj:Destroy() end)
+			Hub._active = nil
+			Hub._style = nil
+			error("[HubGui] Key verification failed or was cancelled. Script stopped.", 0)
+		end
+	end
+	if Hub._token ~= token then return Hub end
+
+	-- ------------------------------------------------------------ reveal window
+	local function reveal()
+		if Hub._token ~= token or not obj.Shadow or not obj.Shadow.Parent then return end
+		obj._gating = false
+		obj:_syncToggleVis()
+		if startHidden then
+			obj._open = false
+			obj:_updateLauncher()
+		else
+			obj:_showWindow()
+		end
+		if config.LoadedNotification ~= false then
+			obj:_showLoadNotification(config, displayName)
+		end
+	end
+
+	-- ------------------------------------------------------------------ splash
+	local spOpt = cm.splash
+	local spMap = type(spOpt) == "table" and lowerMap(spOpt) or {}
+	local splashOn = spOpt ~= false and toBool(flags._Splash, true)
+	if splashOn then
+		local title = tostring(spMap.title or cm.splashtitle or displayName)
+		local subtitle = tostring(spMap.subtitle or cm.splashsubtitle or config.Subtitle or "Loading script...")
+		local duration = math.clamp(toNum(spMap.duration or cm.splashduration, 2.2), 0.5, 15)
+		local icon = spMap.icon or cm.splashicon or config.Icon
+		local sp = createSplash(title, subtitle, icon)
+		Hub._splash = sp
+		task.spawn(function()
+			local steps = {"Initializing...", "Loading modules...", "Building interface...", "Almost ready..."}
+			sp.SetProgress(0.92, duration * 0.95)
+			for _, text in ipairs(steps) do
+				if Hub._token ~= token then sp.Destroy() return end
+				if not sp.custom then sp.SetStatus(text) end
+				task.wait(duration / #steps)
+			end
+			if Hub._token ~= token then sp.Destroy() return end
+			sp.SetProgress(1, 0.2)
+			task.wait(0.25)
+			sp.Close()
+			task.wait(0.2)
+			if Hub._splash == sp then Hub._splash = nil end
+			reveal()
+		end)
+	else
+		reveal()
+	end
 	return Hub
+end
+
+function Hub:SetSplashStatus(text)
+	local sp = rawget(Hub, "_splash")
+	if sp and sp.gui and sp.gui.Parent then
+		sp.custom = true
+		sp.SetStatus(text)
+		return true
+	end
+	return false
 end
 
 function Hub:GetStyle() return rawget(Hub, "_style") end
@@ -16728,7 +17882,7 @@ setmetatable(Hub, {
 				local l = string.lower(k)
 				if string.sub(l, 1, 6) == "create" or string.sub(l, 1, 3) == "add" or l == "notify" then
 					return function()
-						warn("[HubGui] panggil Hub:Init({...}) lebih dulu")
+						warn("[HubGui] Call Hub:Init({...}) first")
 						return Null, Null, Null, Null
 					end
 				end
